@@ -1,19 +1,17 @@
 {% extends 'production/history.html' %}
-{% block report_intro %}<p>依上工日期彙總。跨日作業的投入量與不良數量全數歸入上工日。</p>{% endblock %}
+{% block report_intro %}{% endblock %}
 {% block report_results %}
 <section class="panel spaced" aria-labelledby="report-title">
   <div class="section-heading"><h2 id="report-title">品項統計</h2>
-    <span class="count-label">共 {{ runs }} 筆 · 已下工 {{ finished }} 筆 · 進行中 {{ runs - finished }} 筆</span></div>
+    <span class="count-label">共 {{ runs }} 筆 · 已完工 {{ finished }} 筆 · 進行中 {{ runs - finished }} 筆</span></div>
   <p><a class="button button-secondary" href="{{ url_for('production.export_analytics', **filters) }}">匯出 Excel</a></p>
-  <p class="production-report-note">Excel 沿用本次查詢的品項、上工日期和報工編號範圍，依匯出時最新的更正與刪除結果統計。</p>
   {% if report %}
-  <p class="production-report-note">投入人次與生產數量包含進行中的作業。實際投入量與不良數量僅計入已下工作業，不良率以品項的不良總量除以實際投入總量。</p>
   <div class="table-scroll production-report-table"><table aria-labelledby="report-title">
-    <thead><tr><th scope="col">品項</th><th scope="col">已下工</th><th scope="col">進行中</th><th scope="col">投入人次</th>
+    <thead><tr><th scope="col">品項</th><th scope="col">已完工</th><th scope="col">進行中</th><th scope="col">投入人次</th>
       <th scope="col">生產數量</th><th scope="col">實際投入量</th><th scope="col">不良數量</th><th scope="col">不良率</th><th scope="col">明細</th></tr></thead>
     <tbody>{% for row in report %}
       <tr><td data-label="品項"><strong>{{ row.name }}</strong></td>
-        <td data-label="已下工">{{ row.finished }}</td><td data-label="進行中">{{ row.runs - row.finished }}</td>
+        <td data-label="已完工">{{ row.finished }}</td><td data-label="進行中">{{ row.runs - row.finished }}</td>
         <td data-label="投入人次">{{ row.workers }}</td><td data-label="生產數量">{{ row.planned|production_quantity }}</td>
         <td data-label="實際投入量">{{ row.actual|production_quantity }}</td><td data-label="不良數量">{{ row.defects|production_quantity }}</td>
         <td data-label="不良率">{{ '{:.2%}'.format(row.defects / row.actual) if row.actual else '—' }}</td>

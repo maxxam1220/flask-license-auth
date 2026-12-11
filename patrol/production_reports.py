@@ -93,7 +93,7 @@ def _analytics_download(filters, jobs, rows):
     stats.freeze_panes = "B2"
     for i, width in enumerate((40, 14, 14, 16, 20, 20, 20, 14), 1):
         stats.column_dimensions[get_column_letter(i)].width = width
-    headers = ("品項", "已下工", "進行中", "投入人次", "生產數量", "實際投入量", "不良數量", "不良率")
+    headers = ("品項", "已完工", "進行中", "投入人次", "生產數量", "實際投入量", "不良數量", "不良率")
     stats.append([cell(stats, label, heading=True) for label in headers])
     runs = finished = item_count = 0
     for row in rows:
@@ -114,10 +114,10 @@ def _analytics_download(filters, jobs, rows):
     criteria.append(["品項", cell(criteria, jobs[0].name if filters.get("job_id") else "全部品項")])
     criteria.append(["匯出時間", cell(criteria, datetime.now(TAIPEI).replace(tzinfo=None), number_format="yyyy-mm-dd hh:mm:ss")])
     criteria.append(["報工筆數", runs])
-    criteria.append(["已下工筆數", finished])
+    criteria.append(["已完工筆數", finished])
     criteria.append(["進行中筆數", runs - finished])
     criteria.append(["日期歸屬", "所有作業歸入上工日，包含跨日作業。"])
-    criteria.append(["數量統計", "投入人次與生產數量包含進行中的作業。實際投入量與不良數量僅計入已下工作業。"])
+    criteria.append(["數量統計", "投入人次與生產數量包含進行中的作業。實際投入量與不良數量僅計入已完工作業。"])
     criteria.append(["不良率", "各品項的不良總量除以實際投入總量。實際投入總量為零或尚未下工時留白。"])
     criteria.append(["資料範圍", "沿用查詢時的報工編號上限，採用匯出時最新更正資料，排除已刪除紀錄。"])
     criteria.append(["報工編號上限", filters["through_id"]])

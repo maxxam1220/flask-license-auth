@@ -77,6 +77,10 @@ def test_manager_summary_matches_detail_across_midnight(application, records):
         assert (summary.planned, summary.actual, summary.defects) == (Decimal("16.5"), Decimal("10"), Decimal(".5"))
 
         html = result.get_data(as_text=True)
+        assert "共 3 筆 · 已完工 2 筆 · 進行中 1 筆" in html
+        assert '<th scope="col">已完工</th>' in html and '<td data-label="已完工">2</td>' in html
+        assert all(note not in html for note in (
+            "依上工日期彙總", "Excel 沿用本次查詢", "投入人次與生產數量包含", "查詢全體人員的報工紀錄"))
         assert "5.00%" in html
         link = unescape(re.search(r'href="([^"]+)">查看明細</a>', html).group(1))
         assert client.get(link).status_code == 200
@@ -137,7 +141,7 @@ def test_xlsx_matches_filters_and_screen_upper_bound_and_applies_corrections(app
         assert workbook.sheetnames == ["品項統計", "查詢條件"]
         stats = workbook["品項統計"]
         header, row = list(stats.rows)
-        assert [cell.value for cell in header] == ["品項", "已下工", "進行中", "投入人次", "生產數量", "實際投入量", "不良數量", "不良率"]
+        assert [cell.value for cell in header] == ["品項", "已完工", "進行中", "投入人次", "生產數量", "實際投入量", "不良數量", "不良率"]
         assert [cell.value for cell in row[:-1]] == ["=1+1", 1, 1, 4, 13.845, 8.125, .25]
         assert row[0].data_type == "s" and all(cell.data_type == "n" for cell in row[1:])
         assert row[-1].value == pytest.approx(.25 / 8.125) and row[-1].number_format == "0.00%"
@@ -147,7 +151,7 @@ def test_xlsx_matches_filters_and_screen_upper_bound_and_applies_corrections(app
             assert meta[label].value == datetime(2026, 12, 10) and meta[label].is_date
         assert meta["匯出時間"].is_date
         assert meta["品項"].data_type == "s" and meta["品項"].value == "=1+1"
-        assert [meta[k].value for k in ("報工筆數", "已下工筆數", "進行中筆數")] == [2, 1, 1]
+        assert [meta[k].value for k in ("報工筆數", "已完工筆數", "進行中筆數")] == [2, 1, 1]
     finally:
         workbook.close()
 
