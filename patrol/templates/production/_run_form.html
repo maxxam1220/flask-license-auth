@@ -1,0 +1,46 @@
+{% from '_ui.html' import csrf %}
+<section class="panel">
+  {% if run %}
+    {% if run.started_at < midnight %}
+      <h2 class="flash flash-warning">上次報工尚未下工</h2>
+      {% if more_overdue %}
+        <p>{% if scanned_item %}你掃描的是 {{ scanned_item.name }}。{% endif %}請先送出 {{ item.name }} 的下工資料，再依序完成其他跨日報工。</p>
+      {% elif scanned_item %}
+        <p>你掃描的是 {{ scanned_item.name }}。請先送出 {{ item.name }} 的下工資料，再重新掃描 {{ scanned_item.name }} 上工。</p>
+      {% else %}
+        <p>請先送出這筆下工資料，再重新掃描品項 QR Code 上工。</p>
+      {% endif %}
+    {% else %}
+      <h2>進行中 · 填寫下工資料</h2>
+    {% endif %}
+    <dl class="production-run-details">
+      <dt>品項</dt><dd>{{ item.name }}</dd>
+      <dt>原上工時間</dt><dd><time>{{ run.started_at|localtime }}</time></dd>
+      <dt>生產數量</dt><dd>{{ run.planned_quantity|production_quantity }}</dd>
+      <dt>投入人數</dt><dd>{{ run.workers }} 人</dd>
+    </dl>
+  {% else %}
+    <h2>填寫上工資料</h2>
+  {% endif %}
+  {% if error %}<p class="flash flash-error" role="alert">{{ error }}</p>{% endif %}
+  <form method="post" action="{{ url_for('.job', token=item.token) }}" class="production-entry-form">
+    {{ csrf() }}
+    <input type="hidden" name="expected_run" value="{{ expected_id }}">
+    {% if run %}
+      <input type="hidden" name="action" value="finish">
+      <label for="actual-quantity">實際投入量</label>
+      <input id="actual-quantity" type="number" inputmode="decimal" name="actual_quantity" min="0" step="0.001" max="999999999999.999" value="{{ request.form.get('actual_quantity', run.planned_quantity|production_quantity) }}" required>
+      <label for="defect-quantity">不良數量</label>
+      <input id="defect-quantity" type="number" inputmode="decimal" name="defect_quantity" min="0" step="0.001" max="999999999999.999" value="{{ request.form.get('defect_quantity', '0') }}" required>
+      <button class="button button-primary" type="submit">下工</button>
+    {% else %}
+      <input type="hidden" name="action" value="start">
+      <input type="hidden" name="start_revision" value="{{ start_revision }}">
+      <label for="planned-quantity">生產數量</label>
+      <input id="planned-quantity" type="number" inputmode="decimal" name="planned_quantity" min="0.001" step="0.001" max="999999999999.999" value="{{ request.form.get('planned_quantity', '') }}" required>
+      <label for="workers">投入人數</label>
+      <input id="workers" type="number" inputmode="numeric" name="workers" min="1" max="2147483647" step="1" value="{{ request.form.get('workers', '') }}" required>
+      <button class="button button-primary" type="submit">上工</button>
+    {% endif %}
+  </form>
+</section>

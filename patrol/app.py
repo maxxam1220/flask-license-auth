@@ -28,7 +28,7 @@ from sqlalchemy.orm import joinedload, selectinload
 from werkzeug.exceptions import HTTPException
 from werkzeug.middleware.proxy_fix import ProxyFix
 
-from account_roles import ACCOUNT_CHOICES, ACCOUNT_ROLE_LABELS, account_role_choice, role_label
+from account_roles import ACCOUNT_CHOICES, ACCOUNT_ROLE_LABELS, account_role_choice, is_production_worker, role_label
 from checklist_catalog import checklist_for_point, checklist_revision, validate_checklist
 from checklist_records import checklist_snapshot, encode_checklist, checklist_text
 from i18n import client_catalog, get_locale, point_name as localized_point_name, t
@@ -318,8 +318,11 @@ def create_app(config=None):
     def in_production_site():
         return request.path == "/production" or request.path.startswith("/production/")
 
-    def account_endpoint(action):
-        return "production_" + action if in_production_site() else action
+    def production_account_view(user=None):
+        return in_production_site() or is_production_worker(user or g.get("user"))
+
+    def account_endpoint(action, user=None):
+        return "production_" + action if production_account_view(user) else action
 
     @app.template_filter("localtime")
     def format_localtime(value):
@@ -377,7 +380,7 @@ def create_app(config=None):
     @app.context_processor
     def common_context():
         user = g.get("user")
-        return {"current_user": user, "production_site": in_production_site(), "role_label": role_label, "is_patrol_admin": bool(user and user.role == "admin"),
+        return {"current_user": user, "production_site": production_account_view(user), "role_label": role_label, "is_patrol_admin": bool(user and user.role == "admin"),
                 "t": t, "ui_locale": get_locale(), "ui_languages": UI_LANGUAGES,
                 "checklist_snapshot": checklist_snapshot,
                 "simple_executor_ui": uses_simple_executor_ui(user), "home_url": home_url(user),
@@ -507,6 +510,15 @@ def create_app(config=None):
                     session["ui_language"] = language
             else:
                 session["ui_language"] = get_locale()
+        # Only the reporting workspace and shared account/public endpoints are
+        # available to manufacturing-only personnel, even via an old bookmark.
+        if (is_production_worker(g.user) and request.endpoint is not None
+                and request.blueprint != production_bp.name and request.endpoint not in {
+                    "index", "login", "logout", "change_password", "production_login",
+                    "production_logout", "production_change_password", "ui_preferences",
+                    "static", "healthz", "offline_worker",
+                }):
+            abort(403, description="此帳號僅可使用製造報工。")
         if g.get("frequency_update_error") and request.endpoint in (
                 "dashboard", "ready", "dashboard_ready", "checkin", "confirm_checkin",
                 "offline_prepare", "offline_sync"):
@@ -691,10 +703,13 @@ def create_app(config=None):
             abort(400, description="日期格式不正確。")
 
     def home_url(user=None):
-        return url_for("ready" if uses_simple_executor_ui(user or g.get("user")) else "dashboard")
+        user = user or g.get("user")
+        if is_production_worker(user):
+            return url_for("production.home")
+        return url_for("ready" if uses_simple_executor_ui(user) else "dashboard")
 
     def safe_next(value, user=None):
-        production_site = in_production_site()
+        production_site = production_account_view(user)
         fallback = url_for("production.home") if production_site else home_url(user)
         if not value or len(value) > 2048 or not value.startswith("/") or value.startswith("//") or "\\" in value or any(ord(c) < 32 or ord(c) == 127 for c in value):
             return fallback
@@ -836,7 +851,7 @@ def create_app(config=None):
     @app.route("/login", methods=["GET", "POST"])
     @app.route("/production/login", methods=["GET", "POST"], endpoint="production_login")
     def login():
-        if request.endpoint == "production_login" and g.user and request.method == "GET":
+        if g.user and production_account_view() and request.method == "GET":
             return redirect(safe_next(request.args.get("next"), g.user))
         if request.method == "POST":
             username = request.form.get("username", "").strip().lower()
@@ -873,19 +888,19 @@ def create_app(config=None):
                 session["ui_language"] = language
                 if saved_id is None:
                     flash("帳號設定已更新，請重新登入。", "error")
-                    return redirect(url_for(account_endpoint("login"), next=next_url))
+                    return redirect(url_for(account_endpoint("login", user), next=next_url))
                 session["user_id"] = user_id
                 session["auth_version"] = version
                 session["sid"] = secrets.token_urlsafe(32)
                 session.permanent = True
                 session["csrf_token"] = secrets.token_urlsafe(32)
                 if change_required:
-                    if urlsplit(next_url).path == url_for(account_endpoint("change_password")):
+                    if urlsplit(next_url).path == url_for(account_endpoint("change_password", user)):
                         # This GET already contains the safe post-change return
                         # target. Do not nest it as the next destination again.
                         return redirect(next_url)
                     session["after_password"] = next_url
-                    return redirect(url_for(account_endpoint("change_password")))
+                    return redirect(url_for(account_endpoint("change_password", user)))
                 return redirect(next_url)
         return render_template("login.html", next=safe_next(request.form.get("next") or request.args.get("next")))
 
@@ -2943,9 +2958,9 @@ def create_app(config=None):
         # Preserve the protocol headers (particularly Allow for 405) while
         # displaying the same recovery links as our other error pages.
         response = error.get_response()
-        if in_production_site():
+        if production_account_view():
             response.set_data(render_template("error.html", code=error.code,
-                              message=message or ("請確認報工連結或重新掃描工項 QR Code。" if error.code == 404 else None),
+                              message=message or ("請確認報工連結或重新掃描品項 QR Code。" if error.code == 404 else None),
                               recovery_url=url_for("production.home"), recovery_label="返回製造報工"))
             return response
         response.set_data(render_template("error.html", code=error.code, message=message, voice_result=voice_result))

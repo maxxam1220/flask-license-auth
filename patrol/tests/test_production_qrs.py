@@ -42,12 +42,15 @@ def test_employee_can_create_and_reprint_reusable_labels(application, actors_onl
     assert listing.status_code == 200
     assert f'/production/j/{token}' in listing.text
     assert f'/production/qrs/{job.id}/print' in listing.text
-    assert '/production/qrs/print' in listing.text
+    assert '品項清單與列印' in listing.text
+    assert 'href="/production/qrs/print"' not in listing.text and 'value="entry"' not in listing.text
+    assert '製造報工入口' not in listing.text
     for path, target in [(f"/production/qrs/{job.id}/print", f"/production/j/{token}"),
                          ("/production/qrs/print", "/production/")]:
         address = application.config["PUBLIC_BASE_URL"] + target
         page = other.get(path)
         assert page.status_code == 200
+        assert 'rel="icon" type="image/x-icon" href="/static/logo.ico"' in page.text
         assert f'href="{address}"' in page.text
         image_src = re.search(r'src="data:image/png;base64,([^"]+)"', page.text)[1]
         actual = Image.open(io.BytesIO(base64.b64decode(image_src))).convert("L")
@@ -61,29 +64,32 @@ def test_employee_can_create_and_reprint_reusable_labels(application, actors_onl
 def test_invalid_and_missing_labels(application, actors_only):
     client = application.test_client()
     login(client)
-    for invalid in (" ", "三" * 161, "工項\nA"):
+    for invalid in (" ", "三" * 161, "品項\nA"):
         assert client.post("/production/qrs", data={"name": invalid}).status_code == 303
     assert db.session.scalars(select(ProductionJob)).all() == []
+    empty = client.get("/production/qrs")
+    assert "尚無品項" in empty.text and 'name="label"' not in empty.text
+    assert '列印勾選的標籤' not in empty.text
     assert client.get("/production/qrs/12345/print").status_code == 404
 
 
 def test_combine_selected_labels_in_five_centimeter_a4_grid(application, actors_only):
     client = application.test_client()
     login(client)
-    names = [f"測試工項 {i:02}" for i in range(20)] + ["製" * 160]
+    names = [f"測試品項 {i:02}" for i in range(21)] + ["製" * 160]
     jobs = [ProductionJob(name=name, created_by_id=actors_only["inspector"].id) for name in names]
     db.session.add_all(jobs)
     db.session.commit()
-    selected = [("label", "entry")] + [("label", str(job.id)) for job in jobs[1:]]
+    selected = [("label", str(job.id)) for job in jobs[1:]]
     page = client.get("/production/qrs/print/selection", query_string=selected + [selected[-1]])
     assert page.status_code == 200
-    assert "列印 21 張標籤" in page.text and "製造報工入口" in page.text
+    assert "列印 21 張標籤" in page.text and "製造報工入口" not in page.text
     assert page.text.count('class="production-print-sheet"') == 2
     assert page.text.count('src="data:image/png;base64,') == 21
     assert "label-dense" in page.text and names[-1] in page.text
     assert names[0] not in page.text and all(name in page.text for name in names[1:])
     assert client.get("/production/qrs/print/selection").status_code == 302
-    assert client.get("/production/qrs/print/selection?label=entry&label=987654").status_code == 404
+    assert client.get("/production/qrs/print/selection?label=987654").status_code == 404
     assert client.get("/production/qrs/print/selection?label=0").status_code == 400
     css = client.get("/static/production-scan.css").text
     assert "width: 50mm; height: 50mm" in css
@@ -96,6 +102,7 @@ def test_scanner_assets_camera_access_and_fallback(application, actors_only):
     for path in ("/production/", "/production/qrs"):
         page = client.get(path)
         assert page.status_code == 200
+        assert 'rel="icon" type="image/x-icon" href="/static/logo.ico"' in page.text
         assert 'data-production-scan' in page.text
         assert 'data-decoder="/static/vendor/jsqr-1.4.0.js"' in page.text
         assert 'data-job="/production/j/QR_TOKEN"' in page.text

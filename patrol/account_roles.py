@@ -16,10 +16,15 @@ ACCOUNT_CHOICES = {
     "general": AccountChoice("總務巡檢員", "inspector", "general"),
     "general_manager": AccountChoice("總務管理員", "inspector", "general", True),
     "engineering": AccountChoice("工務巡檢員", "inspector", "general", False, True),
+    "production_worker": AccountChoice("製造報工員", "production_worker", None),
     "admin": AccountChoice("系統管理員", "admin", None),
 }
 ACCOUNT_ROLE_LABELS = {key: choice.label for key, choice in ACCOUNT_CHOICES.items()}
 _CHOICE_KEYS = {(c.role, c.category, c.manager_title, c.engineering_title): key for key, c in ACCOUNT_CHOICES.items()}
+
+
+def is_production_worker(user):
+    return bool(user and user.role == "production_worker")
 
 
 def account_role_choice(account):

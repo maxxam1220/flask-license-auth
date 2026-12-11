@@ -4,7 +4,7 @@ from decimal import Decimal
 import re
 
 from flask import Blueprint, current_app, flash, g, redirect, render_template, request, url_for
-from sqlalchemy import func, literal, select, update
+from sqlalchemy import func, literal, or_, select, update
 from sqlalchemy.orm import joinedload
 
 from models import TAIPEI, db, utcnow
@@ -37,17 +37,21 @@ def open_runs(user_id):
             .order_by(ProductionRun.started_at, ProductionRun.id))
 
 
-def taipei_midnight_utc():
-    local_now = utcnow().replace(tzinfo=timezone.utc).astimezone(TAIPEI)
+def taipei_midnight_utc(instant):
+    local_now = instant.replace(tzinfo=timezone.utc).astimezone(TAIPEI)
     midnight = local_now.replace(hour=0, minute=0, second=0, microsecond=0)
     return midnight.astimezone(timezone.utc).replace(tzinfo=None)
 
 
 @bp.get("/")
 def home():
+    midnight = taipei_midnight_utc(utcnow())
     runs = db.session.scalars(open_runs(g.user.id)).all()
-    jobs = db.session.scalars(select(ProductionJob).order_by(ProductionJob.name, ProductionJob.id)).all()
-    return render_template("production/home.html", runs=runs, jobs=jobs, midnight=taipei_midnight_utc())
+    overdue = runs[0] if runs and runs[0].started_at < midnight else None
+    jobs = [] if overdue else db.session.scalars(
+        select(ProductionJob).order_by(ProductionJob.name, ProductionJob.id)).all()
+    return render_template("production/home.html", runs=runs, jobs=jobs, overdue=overdue, midnight=midnight,
+                           more_overdue=len(runs) > 1 and runs[1].started_at < midnight)
 
 
 def read_quantity(field, label, *, positive=False):
@@ -61,7 +65,16 @@ def read_quantity(field, label, *, positive=False):
     return quantity
 
 
-def start_run(job, employee_id, latest_id):
+def start_revision(employee_id, midnight):
+    # A tab opened before the last overdue finish must never start a new run.
+    # Ordinary same-day finishes don't invalidate other open item forms.
+    recovered = db.session.scalar(select(func.count()).select_from(ProductionRun).where(
+        ProductionRun.user_id == employee_id, ProductionRun.started_at < midnight,
+        ProductionRun.ended_at >= midnight))
+    return f"{midnight.isoformat()}/{recovered}"
+
+
+def start_run(job, employee_id, latest_id, instant, midnight):
     planned = read_quantity("planned_quantity", "生產數量", positive=True)
     raw_workers = request.form.get("workers", "").strip()
     if not re.fullmatch(r"[0-9]{1,10}", raw_workers) or not 1 <= int(raw_workers) <= 2147483647:
@@ -71,16 +84,18 @@ def start_run(job, employee_id, latest_id):
     # retry of yesterday's form cannot start another run after today's finish.
     scope = (ProductionRun.user_id == employee_id, ProductionRun.job_id == job.id)
     previous = select(func.coalesce(func.max(ProductionRun.id), 0)).where(*scope).scalar_subquery()
-    unfinished = select(ProductionRun.id).where(*scope, ProductionRun.ended_at.is_(None)).exists()
+    unfinished = select(ProductionRun.id).where(
+        ProductionRun.user_id == employee_id, ProductionRun.ended_at.is_(None),
+        or_(ProductionRun.job_id == job.id, ProductionRun.started_at < midnight)).exists()
     source = select(literal(job.id), literal(employee_id), literal(planned, ProductionRun.planned_quantity.type),
-                    literal(int(raw_workers)), literal(utcnow())).where(previous == latest_id, ~unfinished)
+                    literal(int(raw_workers)), literal(instant)).where(previous == latest_id, ~unfinished)
     inserted_id = db.session.scalar(db.insert(ProductionRun).from_select(
         ["job_id", "user_id", "planned_quantity", "workers", "started_at"], source
     ).returning(ProductionRun.id))
     return inserted_id is not None
 
 
-def finish_run(job, employee_id, run_id):
+def finish_run(job, employee_id, run_id, instant):
     actual = read_quantity("actual_quantity", "實際投入量")
     defect = read_quantity("defect_quantity", "不良數量")
     if defect > actual:
@@ -88,7 +103,7 @@ def finish_run(job, employee_id, run_id):
     finished = db.session.execute(update(ProductionRun).where(
         ProductionRun.id == run_id, ProductionRun.job_id == job.id,
         ProductionRun.user_id == employee_id, ProductionRun.ended_at.is_(None)
-    ).values(actual_quantity=actual, defect_quantity=defect, ended_at=utcnow()))
+    ).values(actual_quantity=actual, defect_quantity=defect, ended_at=instant))
     return finished.rowcount == 1
 
 
@@ -96,11 +111,26 @@ def finish_run(job, employee_id, run_id):
 def job(token):
     item = db.first_or_404(select(ProductionJob).where(ProductionJob.token == token))
     employee = current_app.extensions["production_lock_user"]() if request.method == "POST" else g.user
+    instant = utcnow()
+    midnight = taipei_midnight_utc(instant)
+    pending = db.session.scalars(open_runs(employee.id)).all()
+    overdue = pending[0] if pending and pending[0].started_at < midnight else None
+    more_overdue = len(pending) > 1 and pending[1].started_at < midnight
+    if overdue:
+        if request.method == "GET":
+            return render_template("production/job.html", item=overdue.job, run=overdue, expected_id=overdue.id,
+                                   scanned_item=item if item.id != overdue.job_id else None,
+                                   more_overdue=more_overdue, midnight=midnight)
+        if (item.id != overdue.job_id or request.form.get("action") != "finish"
+                or request.form.get("expected_run") != str(overdue.id)):
+            flash("請先完成最早一筆跨日報工的下工資料。", "warning")
+            return redirect(url_for(".job", token=overdue.job.token), code=303)
     latest = db.session.scalar(select(ProductionRun).where(
         ProductionRun.user_id == employee.id, ProductionRun.job_id == item.id
     ).order_by(ProductionRun.id.desc()).limit(1))
     current = latest if latest and latest.ended_at is None else None
     expected_id = latest.id if latest else 0
+    revision = None if current else start_revision(employee.id, midnight)
     error = None
     if request.method == "POST":
         action = request.form.get("action")
@@ -108,24 +138,28 @@ def job(token):
         try:
             if request.form.get("expected_run") == str(expected_id):
                 if action == "start" and current is None:
-                    changed = start_run(item, employee.id, expected_id)
+                    if request.form.get("start_revision") != revision:
+                        flash("報工狀態已更新，請重新掃描品項 QR Code 上工。", "warning")
+                        return redirect(url_for(".home"), code=303)
+                    changed = start_run(item, employee.id, expected_id, instant, midnight)
                 elif action == "finish" and current:
-                    changed = finish_run(item, employee.id, current.id)
+                    changed = finish_run(item, employee.id, current.id, instant)
         except ValueError as exc:
             error = str(exc)
         else:
             if changed:
+                message = f"{item.name} 已{'上工' if action == 'start' else '下工'}。"
+                if overdue:
+                    message += ("還有跨日報工尚未下工，請接著補下工。" if more_overdue else "請重新掃描品項 QR Code 上工。")
                 db.session.commit()
-                flash(f"{item.name} 已{'上工' if action == 'start' else '下工'}。", "success")
+                flash(message, "success")
                 return redirect(url_for(".home"), code=303)
             db.session.rollback()
             flash("這張表單的報工狀態已更新，請確認目前紀錄。", "warning")
             return redirect(url_for(".job", token=token), code=303)
-    others = db.session.scalars(open_runs(employee.id).where(ProductionRun.job_id != item.id)).all()
-    midnight = taipei_midnight_utc()
     return render_template("production/job.html", item=item, run=current, expected_id=expected_id,
-                           overdue_runs=[row for row in others if row.started_at < midnight],
-                           today_runs=[row for row in others if row.started_at >= midnight],
+                           start_revision=revision, more_overdue=more_overdue,
+                           today_runs=[] if overdue else [row for row in pending if row.job_id != item.id],
                            midnight=midnight, error=error), 422 if error else 200
 
 

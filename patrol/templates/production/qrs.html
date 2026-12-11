@@ -1,27 +1,23 @@
 {% extends 'production/base.html' %}
 {% from '_ui.html' import csrf, icon %}
-{% set title = '工項與 QR Code' %}
+{% set title = '品項與 QR Code' %}
 {% block content %}
-  <div class="page-heading"><h1>工項與 QR Code</h1></div>
+  <div class="page-heading"><h1>品項與 QR Code</h1></div>
   <section class="panel production-qr-panel">
-    <h2>新增工項</h2>
+    <h2>新增品項</h2>
     <form method="post" class="production-qr-create">
       {{ csrf() }}
-      <label for="job-name">工項名稱</label>
+      <label for="job-name">品項名稱</label>
       <div><input id="job-name" name="name" maxlength="{{ name_limit }}" required>
-      <button class="button button-primary" type="submit">{{ icon('plus') }}新增工項</button></div>
+      <button class="button button-primary" type="submit">{{ icon('plus') }}新增品項</button></div>
     </form>
   </section>
   <section class="panel production-qr-panel">
-    <h2>工項清單與列印</h2>
+    <h2>品項清單與列印</h2>
+    {% if jobs %}
     <p>點選名稱可直接開啟報工。勾選要合印的標籤，每張 5 × 5 公分，A4 每頁最多 20 張。</p>
     <form method="get" action="{{ url_for('.print_selection') }}">
       <ul class="production-qr-list">
-        <li>
-          <input type="checkbox" name="label" value="entry" aria-label="勾選製造報工入口">
-          <a class="production-job-link" href="{{ url_for('.home') }}">製造報工入口</a>
-          <a class="button button-secondary" href="{{ url_for('.print_qr') }}" aria-label="單印製造報工入口">{{ icon('print') }}單印</a>
-        </li>
         {% for job in jobs %}
           <li>
             <input type="checkbox" name="label" value="{{ job.id }}" aria-label="勾選 {{ job.name }}">
@@ -30,8 +26,10 @@
           </li>
         {% endfor %}
       </ul>
-      {% if not jobs %}<p>尚無工項。輸入工項名稱即可建立第一張工項標籤。</p>{% endif %}
       <button class="button button-primary" type="submit">{{ icon('print') }}列印勾選的標籤</button>
     </form>
+    {% else %}
+    <p>尚無品項。輸入品項名稱即可建立第一張品項標籤。</p>
+    {% endif %}
   </section>
 {% endblock %}

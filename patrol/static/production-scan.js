@@ -97,7 +97,7 @@
       const canvas = document.createElement('canvas');
       const context = canvas.getContext('2d', { willReadFrequently: true });
       if (!context) throw new Error('canvas');
-      status.textContent = '請將鏡頭對準工項或通用入口 QR Code。';
+      status.textContent = '請將鏡頭對準品項或通用入口 QR Code。';
       function read() {
         if (current !== attempt) return;
         try {

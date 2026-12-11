@@ -42,7 +42,7 @@ def _report_selection():
     if raw_job := request.args.get("job_id"):
         job_id = _positive_id(raw_job)
         if not any(job.id == job_id for job in jobs):
-            abort(400, description="請選擇清單內的工項。")
+            abort(400, description="請選擇清單內的品項。")
         conditions.append(ProductionRun.job_id == job_id)
         filters["job_id"] = job_id
     return filters, conditions, jobs

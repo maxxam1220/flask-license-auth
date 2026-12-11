@@ -34,7 +34,7 @@ def register_qrs(bp):
         if request.method == "POST":
             name = request.form.get("name", "").strip()
             if not name or not name.isprintable() or len(name) > name_limit:
-                flash(f"請輸入 1 至 {name_limit} 字的單行工項名稱。", "error")
+                flash(f"請輸入 1 至 {name_limit} 字的單行品項名稱。", "error")
             else:
                 user = current_app.extensions["production_lock_user"]()
                 item = ProductionJob(name=name, created_by_id=user.id)
@@ -45,9 +45,9 @@ def register_qrs(bp):
                     db.session.rollback()
                     if db.session.scalar(select(ProductionJob.id).where(ProductionJob.name == name)) is None:
                         raise
-                    flash("同名工項已存在，可直接列印清單中的 QR Code。", "warning")
+                    flash("同名品項已存在，可直接列印清單中的 QR Code。", "warning")
                 else:
-                    flash("工項已建立，可列印 QR Code。", "success")
+                    flash("品項已建立，可列印 QR Code。", "success")
             return redirect(url_for(".qrs"), code=303)
         jobs = db.session.scalars(select(ProductionJob).order_by(ProductionJob.name, ProductionJob.id)).all()
         return render_template("production/qrs.html", jobs=jobs, name_limit=name_limit)
@@ -64,6 +64,7 @@ def register_qrs(bp):
         if not choices:
             flash("請先勾選要列印的標籤。", "warning")
             return redirect(url_for(".qrs"))
+        # Older saved print selections can still include the general entry label.
         include_entry = "entry" in choices
         choices.discard("entry")
         if any(not value.isascii() or not value.isdecimal() or len(value) > 10
@@ -73,5 +74,5 @@ def register_qrs(bp):
         jobs = db.session.scalars(select(ProductionJob).where(ProductionJob.id.in_(ids))
                                   .order_by(ProductionJob.name, ProductionJob.id)).all() if ids else []
         if len(jobs) != len(ids):
-            abort(404, description="找不到所選的工項。")
+            abort(404, description="找不到所選的品項。")
         return render_labels(([None] if include_entry else []) + jobs)

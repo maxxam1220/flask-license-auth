@@ -15,7 +15,7 @@
       <div class="signin-intro">
         <p class="signin-caption"><span aria-hidden="true"></span>{{ t('鮮沛股份有限公司' if production_site else '巡檢工作台') }}</p>
         <p class="signin-intro-title">{{ t('製造報工' if production_site else '廠區巡檢') }}<br>{{ t('管理系統') }}</p>
-        <p class="signin-intro-copy">{{ t('掃描工項 QR Code，登記上工與下工。' if production_site else '到點掃描 QR Code，登記現場狀況。') }}</p>
+        <p class="signin-intro-copy">{{ t('掃描品項 QR Code，登記上工與下工。' if production_site else '到點掃描 QR Code，登記現場狀況。') }}</p>
       </div>
       <svg class="signin-map" viewBox="0 0 400 170" fill="none" aria-hidden="true" focusable="false">
         <g stroke="currentColor" stroke-width="1.4" stroke-linejoin="round">
@@ -45,7 +45,7 @@
           </label>
           <button class="button button-primary button-full" type="submit">{{ t('登入') }} {{ icon('arrow') }}</button>
         </form>
-        <div class="login-help">{{ icon('phone') }}<p><strong>{{ t('員工帳號' if production_site else '首次使用手機') }}</strong>{{ t('請使用與巡檢系統相同的個人帳號及密碼。' if production_site else '登入後申請瀏覽器綁定，核准即可打卡。') }}</p></div>
+        <div class="login-help">{{ icon('phone') }}<p><strong>{{ t('員工帳號' if production_site else '首次使用手機') }}</strong>{{ t('可使用既有巡檢帳號或管理員建立的製造報工員帳號。' if production_site else '登入後申請瀏覽器綁定，核准即可打卡。') }}</p></div>
         <p class="login-footnote">{{ t('帳密問題請聯繫系統管理員。') }}</p>
       </div>
     </section>

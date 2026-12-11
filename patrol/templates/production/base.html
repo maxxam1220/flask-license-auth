@@ -7,6 +7,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#183e3f">
+  <link rel="icon" type="image/x-icon" href="{{ url_for('static', filename='logo.ico') }}">
   <title>{{ title|default('報工首頁') }} · 鮮沛製造報工</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='app.css', v='calendar-1') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='production.css') }}">
@@ -30,7 +31,7 @@
     </div>
   </div>
   <nav class="production-nav" aria-label="製造報工導覽">
-    {% for endpoint, label in [('production.home','報工首頁'),('production.qrs','工項 QR Code'),('production.history','查詢報工'),('production.analytics','分析報表')] if endpoint != 'production.analytics' or is_patrol_admin %}
+    {% for endpoint, label in [('production.home','報工首頁'),('production.qrs','品項 QR Code'),('production.history','查詢報工'),('production.analytics','分析報表')] if endpoint != 'production.analytics' or is_patrol_admin %}
     <a href="{{ url_for(endpoint) }}" {% if request.endpoint == endpoint or endpoint == 'production.home' and request.endpoint == 'production.job' %}aria-current="page"{% endif %}>{{ label }}</a>
     {% endfor %}
   </nav>
