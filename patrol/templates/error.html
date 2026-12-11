@@ -1,4 +1,4 @@
-{% extends 'base.html' %}
+{% extends 'production/base.html' if production_site else 'base.html' %}
 {% from '_ui.html' import icon %}
 {% from '_voice_controls.html' import voice_controls %}
 {% set headings = {

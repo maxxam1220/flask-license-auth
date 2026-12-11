@@ -1,4 +1,4 @@
-{% extends 'base.html' %}
+{% extends 'production/base.html' if production_site else 'base.html' %}
 {% from '_ui.html' import icon, csrf %}
 {% set title = '登入' %}
 {% block head %}
@@ -10,12 +10,12 @@
   <div class="login-layout">
     <div class="signin-brand-panel">
       <div class="signin-brand-inner">
-      <div class="brand"><span class="brand-mark">{{ icon('qr') }}</span><span>{{ t('巡點') }}</span></div>
-      <span class="signin-mobile-name">{{ t('廠區巡檢管理') }}</span>
+      <div class="brand"><span class="brand-mark">{{ icon('qr') }}</span><span>{{ t('製造報工' if production_site else '巡點') }}</span></div>
+      <span class="signin-mobile-name">{{ t('鮮沛股份有限公司' if production_site else '廠區巡檢管理') }}</span>
       <div class="signin-intro">
-        <p class="signin-caption"><span aria-hidden="true"></span>{{ t('巡檢工作台') }}</p>
-        <p class="signin-intro-title">{{ t('廠區巡檢') }}<br>{{ t('管理系統') }}</p>
-        <p class="signin-intro-copy">{{ t('到點掃描 QR Code，登記現場狀況。') }}</p>
+        <p class="signin-caption"><span aria-hidden="true"></span>{{ t('鮮沛股份有限公司' if production_site else '巡檢工作台') }}</p>
+        <p class="signin-intro-title">{{ t('製造報工' if production_site else '廠區巡檢') }}<br>{{ t('管理系統') }}</p>
+        <p class="signin-intro-copy">{{ t('掃描工項 QR Code，登記上工與下工。' if production_site else '到點掃描 QR Code，登記現場狀況。') }}</p>
       </div>
       <svg class="signin-map" viewBox="0 0 400 170" fill="none" aria-hidden="true" focusable="false">
         <g stroke="currentColor" stroke-width="1.4" stroke-linejoin="round">
@@ -31,10 +31,10 @@
     </div>
     <section class="login-panel" aria-labelledby="signin-heading">
       <div class="login-card">
-        <h1 id="signin-heading">{{ t('登入巡檢系統') }}</h1>
+        <h1 id="signin-heading">{{ t('登入製造報工系統' if production_site else '登入巡檢系統') }}</h1>
         <p class="signin-instruction">{{ t('請使用系統管理員提供的帳密。') }}</p>
         {% include '_flashes.html' %}
-        <form method="post" action="{{ url_for('login') }}" class="form-stack">
+        <form method="post" action="{{ url_for('production_login' if production_site else 'login') }}" class="form-stack">
           {{ csrf() }}
           <input type="hidden" name="next" value="{{ next|default('') }}">
           <label>{{ t('員工帳號') }}
@@ -45,7 +45,7 @@
           </label>
           <button class="button button-primary button-full" type="submit">{{ t('登入') }} {{ icon('arrow') }}</button>
         </form>
-        <div class="login-help">{{ icon('phone') }}<p><strong>{{ t('首次使用手機') }}</strong>{{ t('登入後申請瀏覽器綁定，核准即可打卡。') }}</p></div>
+        <div class="login-help">{{ icon('phone') }}<p><strong>{{ t('員工帳號' if production_site else '首次使用手機') }}</strong>{{ t('請使用與巡檢系統相同的個人帳號及密碼。' if production_site else '登入後申請瀏覽器綁定，核准即可打卡。') }}</p></div>
         <p class="login-footnote">{{ t('帳密問題請聯繫系統管理員。') }}</p>
       </div>
     </section>

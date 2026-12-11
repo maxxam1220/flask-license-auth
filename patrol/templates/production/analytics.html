@@ -1,0 +1,23 @@
+{% extends 'production/history.html' %}
+{% block report_intro %}<p>依台灣上工日期彙總。跨日作業的投入量與不良數量全數歸入上工日。</p>{% endblock %}
+{% block report_results %}
+<section class="panel spaced" aria-labelledby="report-title">
+  <div class="section-heading"><h2 id="report-title">工項統計</h2>
+    <span class="count-label">共 {{ runs }} 筆 · 已下工 {{ finished }} 筆 · 進行中 {{ runs - finished }} 筆</span></div>
+  {% if report %}
+  <p class="production-report-note">投入人次與生產數量包含進行中的作業。實際投入量與不良數量僅計入已下工作業，不良率以工項的不良總量除以實際投入總量。</p>
+  <div class="table-scroll production-report-table"><table aria-labelledby="report-title">
+    <thead><tr><th scope="col">工項</th><th scope="col">已下工</th><th scope="col">進行中</th><th scope="col">投入人次</th>
+      <th scope="col">生產數量</th><th scope="col">實際投入量</th><th scope="col">不良數量</th><th scope="col">不良率</th><th scope="col">明細</th></tr></thead>
+    <tbody>{% for row in report %}
+      <tr><td data-label="工項"><strong>{{ row.name }}</strong></td>
+        <td data-label="已下工">{{ row.finished }}</td><td data-label="進行中">{{ row.runs - row.finished }}</td>
+        <td data-label="投入人次">{{ row.workers }}</td><td data-label="生產數量">{{ row.planned|production_quantity }}</td>
+        <td data-label="實際投入量">{{ row.actual|production_quantity }}</td><td data-label="不良數量">{{ row.defects|production_quantity }}</td>
+        <td data-label="不良率">{{ '{:.2%}'.format(row.defects / row.actual) if row.actual else '—' }}</td>
+        <td data-label="明細"><a class="text-link" aria-label="查看{{ row.name }}報工明細" href="{{ url_for('production.history', job_id=row.id, date_from=filters.date_from, date_to=filters.date_to, through_id=through_id) }}">查看明細</a></td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+  {% else %}<p>這段期間沒有符合條件的報工紀錄。</p>{% endif %}
+</section>
+{% endblock %}

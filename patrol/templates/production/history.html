@@ -1,0 +1,44 @@
+{% extends 'production/base.html' %}
+{% from '_report_pager.html' import report_pager %}
+{% block head %}
+  {{ super() }}
+  <link rel="stylesheet" href="{{ url_for('static', filename='production-reports.css') }}">
+{% endblock %}
+{% block content %}
+<div class="page-heading"><div><h1>{{ title }}</h1>
+  {% block report_intro %}<p>{{ '查詢全體人員的報工紀錄。' if manager else '查詢自己的報工紀錄。' }}跨日作業歸入台灣時間的上工日。</p>{% endblock %}
+</div></div>
+<section class="panel filter-panel" aria-label="報工篩選條件">
+  <form class="filter-form production-report-filter" method="get">
+    <label>上工日期起<input type="date" name="date_from" value="{{ filters.date_from }}" required></label>
+    <label>上工日期迄<input type="date" name="date_to" value="{{ filters.date_to }}" required></label>
+    <label>工項<select name="job_id"><option value="">全部工項</option>
+      {% for job in jobs %}<option value="{{ job.id }}"{% if filters.job_id == job.id %} selected{% endif %}>{{ job.name }}</option>{% endfor %}
+    </select></label>
+    <button class="button button-primary" type="submit">查詢</button>
+  </form>
+</section>
+{% block report_results %}
+<section id="report-results" class="panel spaced" aria-labelledby="report-title">
+  <div class="section-heading"><h2 id="report-title">報工紀錄</h2><span class="count-label">共 {{ page.total }} 筆</span></div>
+  {% if page.items %}
+  <div class="table-scroll production-report-table"><table aria-labelledby="report-title">
+    <thead><tr><th scope="col">工項／編號</th><th scope="col">報工人</th><th scope="col">上工時間</th><th scope="col">下工時間</th>
+      <th scope="col">生產數量</th><th scope="col">投入人數</th><th scope="col">實際投入量</th><th scope="col">不良數量</th></tr></thead>
+    <tbody>{% for run in page.items %}
+      <tr><td data-label="工項／編號"><div><strong>{{ run.job.name }}</strong><small class="cell-hint">#{{ run.id }}</small></div></td>
+        <td data-label="報工人"><div>{{ run.user.display_name }}<small class="cell-hint">{{ run.user.username }}</small></div></td>
+        <td data-label="上工時間"><time datetime="{{ run.started_at.isoformat() }}Z">{{ run.started_at|localtime }}</time></td>
+        <td data-label="下工時間">{% if run.ended_at %}<time datetime="{{ run.ended_at.isoformat() }}Z">{{ run.ended_at|localtime }}</time>
+          {% else %}<span class="badge badge-pending">進行中</span>{% endif %}</td>
+        <td data-label="生產數量">{{ run.planned_quantity|production_quantity }}</td>
+        <td data-label="投入人數">{{ run.workers }}</td>
+        <td data-label="實際投入量">{{ run.actual_quantity|production_quantity }}</td>
+        <td data-label="不良數量">{{ run.defect_quantity|production_quantity }}</td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+  {% if page.pages > 1 %}{{ report_pager('報工查詢分頁', 'production.history', filters, page, 'report-results') }}{% endif %}
+  {% else %}<p>這段期間沒有符合條件的報工紀錄。</p>{% endif %}
+</section>
+{% endblock %}
+{% endblock %}

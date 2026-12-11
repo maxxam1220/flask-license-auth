@@ -1,0 +1,45 @@
+{% from '_ui.html' import icon, csrf %}
+{% set password_setup = current_user and current_user.must_change_password %}
+{% set workspace_nav = current_user and not password_setup and request.endpoint != 'production_login' %}
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#183e3f">
+  <title>{{ title|default('報工首頁') }} · 鮮沛製造報工</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='app.css', v='calendar-1') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='production.css') }}">
+  {% block head %}{% endblock %}
+</head>
+<body class="production-site {% if not workspace_nav %}guest-body{% endif %} {% block body_class %}{% endblock %}">
+<a href="#main" class="skip-link">跳到主要內容</a>
+{% if workspace_nav %}
+<header class="production-header">
+  <div class="production-bar">
+    <a class="brand" href="{{ url_for('production.home') }}"><span class="brand-mark">{{ icon('qr') }}</span><span>製造報工<small>鮮沛股份有限公司</small></span></a>
+    <div class="production-actions">
+      {% if can_scan %}<button type="button" class="button button-primary" data-production-scan aria-controls="production-scanner" aria-haspopup="dialog" hidden>{{ icon('camera') }} 掃描 QR Code</button>{% endif %}
+      <details class="production-menu">
+        <summary aria-label="帳號選單">{{ icon('menu') }}</summary>
+        <div><strong>{{ current_user.display_name }}</strong>
+          <a href="{{ url_for('production_change_password') }}">變更密碼</a>
+          <form method="post" action="{{ url_for('production_logout') }}">{{ csrf() }}<button type="submit">登出</button></form>
+        </div>
+      </details>
+    </div>
+  </div>
+  <nav class="production-nav" aria-label="製造報工導覽">
+    {% for endpoint, label in [('production.home','報工首頁'),('production.qrs','工項 QR Code'),('production.history','查詢報工'),('production.analytics','分析報表')] if endpoint != 'production.analytics' or is_patrol_admin %}
+    <a href="{{ url_for(endpoint) }}" {% if request.endpoint == endpoint or endpoint == 'production.home' and request.endpoint == 'production.job' %}aria-current="page"{% endif %}>{{ label }}</a>
+    {% endfor %}
+  </nav>
+</header>
+{% endif %}
+<main id="main" class="{{ 'production-main' if workspace_nav else 'main-content' }}" tabindex="-1">
+  {% block flash_area %}{% include '_flashes.html' %}{% endblock %}
+  {% block content %}{% endblock %}
+</main>
+{% if can_scan and workspace_nav %}{% include 'production/_scanner.html' %}{% endif %}
+</body>
+</html>

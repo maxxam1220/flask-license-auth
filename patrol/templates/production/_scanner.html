@@ -1,0 +1,14 @@
+<link rel="stylesheet" href="{{ url_for('static', filename='production-scan.css') }}">
+<dialog id="production-scanner" aria-labelledby="production-scanner-title"
+        data-entry="{{ url_for('production.home') }}" data-job="{{ url_for('production.job', token='QR_TOKEN') }}"
+        data-decoder="{{ url_for('static', filename='vendor/jsqr-1.4.0.js') }}">
+  <div class="production-scanner-head">
+    <h2 id="production-scanner-title">掃描報工 QR Code</h2>
+    <button type="button" data-scan-close autofocus>關閉</button>
+  </div>
+  <video playsinline muted autoplay aria-hidden="true"></video>
+  <p data-scan-status role="status" aria-live="polite">請將鏡頭對準工項或通用入口 QR Code。</p>
+  <button type="button" data-scan-retry hidden>重新開啟相機</button>
+  <p>也可使用手機內建相機掃描，或<a href="{{ url_for('production.qrs') }}">從清單選擇工項</a>。</p>
+</dialog>
+<script defer src="{{ url_for('static', filename='production-scan.js') }}"></script>

@@ -1,0 +1,17 @@
+.production-report-filter {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(9rem, 1fr)) minmax(10rem, 2fr) auto;
+  align-items: end;
+  gap: 1rem;
+}
+.production-report-note { margin: 0 0 1rem; color: var(--muted); }
+.production-report-table .cell-hint { display: block; }
+.production-report-table time { font-variant-numeric: tabular-nums; }
+.production-report-table td { overflow-wrap: anywhere; }
+@media (max-width: 760px) {
+  .production-report-filter { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .production-report-filter input, .production-report-filter select { width: 100%; min-width: 0; }
+}
+@media (max-width: 420px) {
+  .production-report-filter label:has(select), .production-report-filter button { grid-column: 1 / -1; }
+}

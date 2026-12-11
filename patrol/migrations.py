@@ -17,9 +17,10 @@ from sqlalchemy.schema import AddConstraint, CreateColumn, CreateTable
 from models import (AuditLog, Inspection, InspectionIssue, InspectionPhoto, IssueEvent, IssueEventPhoto, LoginEvent, OfflineSubmission, PatrolExecution, Point, PointSchedule,
                     ENGINEERING_TITLE_RULE, EXECUTION_SLOT_RULE, EXECUTOR_VISIT_RULE, POINT_INSPECTION_TEAM_RULE, POINT_PENDING_FREQUENCY_RULE, RevokedSession, SchemaVersion, User, db, protect_execution_link, protect_legacy_exemptions)
 from safety_leave import SafetyLeaveExclusion
+from production_models import ProductionJob, ProductionRun
 
 
-LATEST_VERSION = 20
+LATEST_VERSION = 21
 MIGRATION_LOCK_ID = 714032610302
 BASE_TABLES = frozenset({
     "patrol_users", "patrol_points", "patrol_point_schedules",
@@ -142,6 +143,9 @@ def _upgrade_locked(connection) -> int:
             _upgrade_v18_to_v19(connection)
         if current < 20:
             _upgrade_v19_to_v20(connection)
+        if current < 21:
+            ProductionJob.__table__.create(connection, checkfirst=True)
+            ProductionRun.__table__.create(connection, checkfirst=True)
 
     version_table.create(connection, checkfirst=True)
     _validate_current(connection)
@@ -582,7 +586,7 @@ def _validate_current(connection):
     expected_tables = BASE_TABLES | {"patrol_inspection_photos", "patrol_schema_versions",
                                    "patrol_inspection_issues", "patrol_issue_events", PatrolExecution.__tablename__, revoked,
                                    LoginEvent.__tablename__, OfflineSubmission.__tablename__, IssueEventPhoto.__tablename__,
-                                   SafetyLeaveExclusion.__tablename__}
+                                   SafetyLeaveExclusion.__tablename__, ProductionJob.__tablename__, ProductionRun.__tablename__}
     if not expected_tables <= set(inspector.get_table_names()):
         raise SchemaMigrationError("Required patrol tables are missing after migration.")
     _validate_login_events(inspector)

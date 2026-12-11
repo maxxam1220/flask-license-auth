@@ -48,6 +48,7 @@ from patrol_access import (EXECUTOR_VISIT_FREQUENCIES, apply_point_scope, can_ac
                            can_read_inspection, can_view_execution_records, can_view_general_team,
                            inspection_team_scope, patrol_scope)
 from ready_patrol import ready_patrol_points
+from production import bp as production_bp
 from daily_rounds import daily2_anytime, next_daily2_slot
 from patrol_calendar import FIXED_FREQUENCIES, scheduled_weekdays, is_fixed_schedule_day, is_excluded_day, obligation_required, has_calendar_year, CALENDAR_COVERAGE_END
 from safety_leave import can_manage_safety_leave, get_safety_leave_dates, register_routes as register_safety_leave
@@ -312,6 +313,13 @@ def create_app(config=None):
         app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1)
     db.init_app(app)
     register_safety_leave(app, now_utc=lambda: now_utc())
+    app.register_blueprint(production_bp)
+
+    def in_production_site():
+        return request.path == "/production" or request.path.startswith("/production/")
+
+    def account_endpoint(action):
+        return "production_" + action if in_production_site() else action
 
     @app.template_filter("localtime")
     def format_localtime(value):
@@ -369,7 +377,7 @@ def create_app(config=None):
     @app.context_processor
     def common_context():
         user = g.get("user")
-        return {"current_user": user, "role_label": role_label, "is_patrol_admin": bool(user and user.role == "admin"),
+        return {"current_user": user, "production_site": in_production_site(), "role_label": role_label, "is_patrol_admin": bool(user and user.role == "admin"),
                 "t": t, "ui_locale": get_locale(), "ui_languages": UI_LANGUAGES,
                 "checklist_snapshot": checklist_snapshot,
                 "simple_executor_ui": uses_simple_executor_ui(user), "home_url": home_url(user),
@@ -458,6 +466,11 @@ def create_app(config=None):
                             "record_detail.html", "issues.html", "missed.html", "devices.html",
                             "admin_devices.html", "points.html", "users.html", "login_records.html", "safety_leave.html",
                         })
+        if request.blueprint == production_bp.name:
+            can_scan = bool(viewer and not viewer.must_change_password and template.name in {
+                "production/home.html", "production/job.html", "production/qrs.html",
+                "production/history.html", "production/analytics.html",
+            })
         context["can_scan"] = g.patrol_scanner_page = can_scan
 
     @app.before_request
@@ -466,7 +479,7 @@ def create_app(config=None):
         g.patrol_voice_result = None
         # Activate a scheduled frequency before any page or submission can use
         # the prior day's current rule. This transaction precedes user work.
-        if request.endpoint not in ("static", "offline_worker", "offline_page", "healthz"):
+        if not in_production_site() and request.endpoint not in ("static", "offline_worker", "offline_page", "healthz"):
             from point_assignment_revision import activate_due_point_frequencies
             try:
                 activate_due_point_frequencies(now_utc())
@@ -509,26 +522,30 @@ def create_app(config=None):
                 source = "請先完成密碼變更；暫存仍保留。"
                 return {"ok": False, "code": "password_required", "message": t(source), "message_source": source, "retryable": False}, 403
         if not g.user and request.method == "POST":
+            if request.endpoint == "production_logout":
+                return redirect(url_for("production_login"))
+            if request.blueprint == production_bp.name:
+                return redirect(url_for("production_login", next=safe_next(request.path)))
             if request.endpoint == "logout":
                 # A second open tab may still show the previous logout button.
                 return redirect(url_for("login"))
             destination = protected_post_destination()
             if destination:
-                return redirect(url_for("login", next=safe_next(destination)))
+                return redirect(url_for(account_endpoint("login"), next=safe_next(destination)))
         if request.method in ("POST", "PUT", "PATCH", "DELETE") and app.config["CSRF_ENABLED"]:
             expected = session.get("csrf_token", "")
             received = request.form.get("csrf_token") or request.headers.get("X-CSRF-Token", "")
             if not expected or not received or not received.isascii() or not hmac.compare_digest(expected, received):
-                if request.endpoint == "login" and request.method == "POST" and not g.user:
+                if request.endpoint in ("login", "production_login") and request.method == "POST" and not g.user:
                     flash("登入表單已過期，請重新輸入密碼後再登入。", "error")
                     return render_template("login.html", next=safe_next(request.form.get("next") or request.args.get("next"))), 400
                 abort(400, description="表單已過期，請重新載入頁面後再試。")
-        if g.user and g.user.must_change_password and request.endpoint not in ("change_password", "logout", "static", "healthz", "offline_page", "offline_worker", "ui_preferences"):
-            if (request.method == "GET" and request.endpoint not in (None, "login")
-                    and (request.endpoint == "checkin" or not session.get("after_password")
+        if g.user and g.user.must_change_password and request.endpoint not in ("change_password", "logout", "production_change_password", "production_logout", "static", "healthz", "offline_page", "offline_worker", "ui_preferences"):
+            if (request.method == "GET" and request.endpoint not in (None, "login", "production_login")
+                    and (request.endpoint in ("checkin", "production.job") or not session.get("after_password")
                          or session["after_password"] == url_for("dashboard"))):
                 session["after_password"] = safe_next(request.full_path.rstrip("?"))
-            return redirect(url_for("change_password", next=safe_next(session.get("after_password"))))
+            return redirect(url_for(account_endpoint("change_password"), next=safe_next(session.get("after_password"))))
 
     @app.after_request
     def secure_response(response):
@@ -553,7 +570,7 @@ def create_app(config=None):
             if not g.user:
                 destination = protected_post_destination() if request.method == "POST" else None
                 destination = destination or request.full_path.rstrip("?")
-                return redirect(url_for("login", next=safe_next(destination)))
+                return redirect(url_for(account_endpoint("login"), next=safe_next(destination)))
             return fn(*args, **kwargs)
         return wrapped
 
@@ -571,8 +588,8 @@ def create_app(config=None):
             # rechecks point availability and category before showing the link.
             destination = request.form.get("next", "")
             return devices_url(destination if QR_RETURN_PATH.fullmatch(destination) else "")
-        if request.endpoint == "change_password":
-            return url_for("change_password", next=safe_next(request.form.get("next")))
+        if request.endpoint in ("change_password", "production_change_password"):
+            return url_for(account_endpoint("change_password"), next=safe_next(request.form.get("next")))
         destinations = {"create_point": "points", "update_point": "points", "rotate_point_qr": "points",
                         "point_calendar_revision": "point_calendar_revision",
                         "add_safety_leave": "safety_leave", "cancel_safety_leave": "safety_leave",
@@ -607,6 +624,8 @@ def create_app(config=None):
                 or db.session.scalar(select(session_revoked()))):
             abort(403, description="帳號狀態已更新，請重新登入。")
         return user
+
+    app.extensions["production_lock_user"] = lock_current_user
 
     def lock_current_admin():
         user = lock_current_user()
@@ -675,11 +694,14 @@ def create_app(config=None):
         return url_for("ready" if uses_simple_executor_ui(user or g.get("user")) else "dashboard")
 
     def safe_next(value, user=None):
-        fallback = home_url(user)
+        production_site = in_production_site()
+        fallback = url_for("production.home") if production_site else home_url(user)
         if not value or len(value) > 2048 or not value.startswith("/") or value.startswith("//") or "\\" in value or any(ord(c) < 32 or ord(c) == 127 for c in value):
             return fallback
         try:
-            app.url_map.bind_to_environ(request.environ).match(urlsplit(value).path, method="GET")
+            endpoint, _ = app.url_map.bind_to_environ(request.environ).match(urlsplit(value).path, method="GET")
+            if production_site and not (endpoint.startswith("production.") or endpoint == "production_change_password"):
+                return fallback
         except (HTTPException, ValueError):
             return fallback
         return value
@@ -812,7 +834,10 @@ def create_app(config=None):
         return redirect(home_url() if g.user else url_for("login"))
 
     @app.route("/login", methods=["GET", "POST"])
+    @app.route("/production/login", methods=["GET", "POST"], endpoint="production_login")
     def login():
+        if request.endpoint == "production_login" and g.user and request.method == "GET":
+            return redirect(safe_next(request.args.get("next"), g.user))
         if request.method == "POST":
             username = request.form.get("username", "").strip().lower()
             # Scope the limit to the account and source, so a shared factory
@@ -848,19 +873,19 @@ def create_app(config=None):
                 session["ui_language"] = language
                 if saved_id is None:
                     flash("帳號設定已更新，請重新登入。", "error")
-                    return redirect(url_for("login", next=next_url))
+                    return redirect(url_for(account_endpoint("login"), next=next_url))
                 session["user_id"] = user_id
                 session["auth_version"] = version
                 session["sid"] = secrets.token_urlsafe(32)
                 session.permanent = True
                 session["csrf_token"] = secrets.token_urlsafe(32)
                 if change_required:
-                    if urlsplit(next_url).path == url_for("change_password"):
+                    if urlsplit(next_url).path == url_for(account_endpoint("change_password")):
                         # This GET already contains the safe post-change return
                         # target. Do not nest it as the next destination again.
                         return redirect(next_url)
                     session["after_password"] = next_url
-                    return redirect(url_for("change_password"))
+                    return redirect(url_for(account_endpoint("change_password")))
                 return redirect(next_url)
         return render_template("login.html", next=safe_next(request.form.get("next") or request.args.get("next")))
 
@@ -880,6 +905,7 @@ def create_app(config=None):
                                             "auth_version": actor.auth_version, "revoked_at": naive_utc()})
 
     @app.post("/logout")
+    @app.post("/production/logout", endpoint="production_logout")
     def logout():
         language = get_locale()
         revoke_current_login()
@@ -888,9 +914,10 @@ def create_app(config=None):
         session.clear()
         if language != "zh-Hant":
             session["ui_language"] = language
-        return redirect(url_for("login"))
+        return redirect(url_for(account_endpoint("login")))
 
     @app.route("/change-password", methods=["GET", "POST"])
+    @app.route("/production/change-password", methods=["GET", "POST"], endpoint="production_change_password")
     @login_required
     def change_password():
         destination = safe_next(request.form.get("next") or request.args.get("next") or session.get("after_password"))
@@ -2916,6 +2943,11 @@ def create_app(config=None):
         # Preserve the protocol headers (particularly Allow for 405) while
         # displaying the same recovery links as our other error pages.
         response = error.get_response()
+        if in_production_site():
+            response.set_data(render_template("error.html", code=error.code,
+                              message=message or ("請確認報工連結或重新掃描工項 QR Code。" if error.code == 404 else None),
+                              recovery_url=url_for("production.home"), recovery_label="返回製造報工"))
+            return response
         response.set_data(render_template("error.html", code=error.code, message=message, voice_result=voice_result))
         return response
 

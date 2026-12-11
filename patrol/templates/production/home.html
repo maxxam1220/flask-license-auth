@@ -1,0 +1,39 @@
+{% extends 'production/base.html' %}
+{% set title = '報工首頁' %}
+{% block content %}
+<div class="page-heading"><h1>報工首頁</h1></div>
+<section class="panel">
+  <h2>我的進行中報工</h2>
+  {% if runs %}
+    <ul class="production-run-list">
+      {% for run in runs %}
+      <li>
+        <strong>{{ run.job.name }}</strong>
+        {% if run.started_at < midnight %}<strong class="flash flash-warning">上次報工尚未下工</strong>{% endif %}
+        <div>上工時間 <time>{{ run.started_at|localtime }}</time></div>
+        <div>生產數量 {{ run.planned_quantity|production_quantity }} · 投入人數 {{ run.workers }} 人</div>
+        <a class="button button-secondary" href="{{ url_for('.job', token=run.job.token) }}" aria-label="填寫 {{ run.job.name }} 的下工資料">{{ '補下工' if run.started_at < midnight else '填寫下工資料' }}</a>
+      </li>
+      {% endfor %}
+    </ul>
+  {% else %}
+    <p>目前沒有進行中的報工。</p>
+  {% endif %}
+</section>
+<section class="panel">
+  <h2>選擇工項</h2>
+  {% if jobs %}
+    <ul class="production-job-list">
+      {% for item in jobs %}<li><a class="text-link" href="{{ url_for('.job', token=item.token) }}">{{ item.name }}</a></li>{% endfor %}
+    </ul>
+  {% else %}
+    <p>尚未建立工項。</p>
+  {% endif %}
+  <a class="button button-secondary" href="{{ url_for('.qrs') }}">新增工項與列印 QR Code</a>
+</section>
+<section class="panel">
+  <h2>報工查詢</h2>
+  <a class="button button-secondary" href="{{ url_for('.history') }}">查詢報工紀錄</a>
+  {% if is_patrol_admin %}<a class="button button-secondary" href="{{ url_for('.analytics') }}">分析報表</a>{% endif %}
+</section>
+{% endblock %}

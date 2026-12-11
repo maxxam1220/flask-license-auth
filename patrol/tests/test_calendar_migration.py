@@ -208,7 +208,7 @@ def test_v19_stair_assignment_retains_histories_qrs_and_old_day_through_midnight
     # At this UTC instant Taipei has already rolled over to Thursday the 26th.
     instant = datetime(2026, 11, 25, 17, tzinfo=timezone.utc)
     monkeypatch.setattr(migrations, "_schedule_b2_stairs", lambda conn, _: migrate(conn, instant))
-    assert upgrade_schema(engine) == LATEST_VERSION == 20
+    assert upgrade_schema(engine) == LATEST_VERSION
     assert upgrade_schema(engine) == LATEST_VERSION
     with engine.connect() as connection:
         after = snapshot(connection, v19)
