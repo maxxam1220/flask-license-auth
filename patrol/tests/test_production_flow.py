@@ -5,6 +5,8 @@ import re
 from threading import Barrier
 from urllib.parse import parse_qs, urlsplit
 
+import pytest
+
 import production
 from app import create_app
 from models import User, db
@@ -48,6 +50,14 @@ def finish(run_id, **fields):
             "defect_quantity": "0.125", "csrf_token": "local-csrf", **fields}
 
 
+def finish_form(client, path, run_id, **fields):
+    page = client.get(path)
+    assert page.status_code == 200
+    revision = re.search(r'name="finish_revision" value="([^"]+)"', page.text)
+    assert revision, "The scanned item did not offer a finish"
+    return finish(run_id, finish_revision=revision[1], **fields)
+
+
 def test_cross_day_resume_defaults_and_replays(application, monkeypatch):
     users, (path, other) = add_staff_and_jobs()
     client = signed_client(application, users[0])
@@ -76,23 +86,51 @@ def test_cross_day_resume_defaults_and_replays(application, monkeypatch):
             assert "你掃描的是" not in page.text
     form = client.get(path).text
     assert 'value="12.345"' in form and 'value="0"' in form
+    assert 'name="actual_end_time"' in form and '固定為原上工日 <strong>2026-12-08' in form
+    closing = finish_form(client, other, run.id, actual_end_time="23:59:52", actual_end_date="2099-01-01")
     assert client.post(other, data=other_form).location == path
-    assert client.post(other, data=finish(run.id)).location == path
+    assert client.post(other, data=closing).location == path
     assert db.session.query(ProductionRun).count() == 1 and run.ended_at is None
-    saved = client.post(path, data=finish(run.id), follow_redirects=True)
+    for bad_time in ("", "23:58", "23:59:47", "24:00", "18:60", "2026-12-11T12:00", "18:00Z"):
+        assert client.post(path, data={**closing, "actual_end_time": bad_time}).status_code == 422
+        assert run.ended_at is None
+    saved = client.post(path, data=closing, follow_redirects=True)
     assert saved.request.path == "/production/" and "請重新掃描品項 QR Code 上工" in saved.text
     db.session.refresh(run)
-    assert (run.actual_quantity, run.defect_quantity, run.ended_at) == (Decimal("10.75"), Decimal("0.125"), last)
+    assert (run.actual_quantity, run.defect_quantity) == (Decimal("10.75"), Decimal("0.125"))
+    assert run.ended_at == datetime(2026, 12, 8, 15, 59, 52) and run.finished_recorded_at == last
     assert client.post(path, data=first_form).location == path
     assert client.post(other, data=other_form).location == "/production/"
-    assert client.post(path, data=finish(run.id, actual_quantity="0", defect_quantity="0")).location == path
+    assert client.post(path, data={**closing, "actual_quantity": "0", "defect_quantity": "0"}).location == path
     db.session.refresh(run)
     assert db.session.query(ProductionRun).count() == 1 and run.actual_quantity == Decimal("10.75")
     assert client.post(path, data=start_form(client, path, run.id)).location == "/production/"
     assert client.post(path, data=finish(run.id)).location == path
     second = db.session.scalar(db.select(ProductionRun).where(ProductionRun.ended_at.is_(None)))
     assert second.id != run.id and second.started_at == last
-    assert client.post(path, data=finish(second.id, actual_quantity="0", defect_quantity="0")).location == "/production/"
+    assert 'name="actual_end_time"' not in client.get(path).text
+    same_day = finish_form(client, path, second.id, actual_quantity="0", defect_quantity="0", actual_end_time="23:59")
+    assert client.post(path, data=same_day).location == "/production/"
+    db.session.refresh(second)
+    assert second.ended_at == second.finished_recorded_at == last
+
+
+@pytest.mark.parametrize("time_input", ["23:59", "23:59:48"])
+def test_same_minute_recovery_keeps_exact_start_if_precision_is_omitted(application, monkeypatch, time_input):
+    users, (path, _) = add_staff_and_jobs()
+    client = signed_client(application, users[0])
+    first = datetime(2026, 12, 8, 15, 59, 48, 774000)
+    monkeypatch.setattr(production, "utcnow", lambda: first)
+    assert client.post(path, data=start_form(client, path)).location == "/production/"
+    run = db.session.scalar(db.select(ProductionRun))
+    last = datetime(2026, 12, 8, 16)
+    monkeypatch.setattr(production, "utcnow", lambda: last)
+    before_revision = production.start_revision(users[0], production.taipei_midnight_utc(last))
+    form = finish_form(client, path, run.id, actual_end_time=time_input)
+    assert client.post(path, data=form).location == "/production/"
+    db.session.refresh(run)
+    assert (run.ended_at, run.finished_recorded_at) == (first, last)
+    assert production.start_revision(users[0], production.taipei_midnight_utc(last)) != before_revision
 
 
 def test_oldest_first_across_items_and_employees(application, monkeypatch):
@@ -116,14 +154,14 @@ def test_oldest_first_across_items_and_employees(application, monkeypatch):
     assert client.post(two, data=finish(rows[1].id)).location == one
     assert client.post(one, data=finish(rows[1].id)).location == one
     assert all(row.ended_at is None for row in rows)
-    saved = client.post(one, data=finish(rows[0].id), follow_redirects=True)
+    saved = client.post(one, data=finish_form(client, one, rows[0].id, actual_end_time="14:30"), follow_redirects=True)
     assert saved.request.path == "/production/" and "還有跨日報工尚未下工，請接著補下工" in saved.text
     assert "請重新掃描品項 QR Code 上工" not in saved.text and "<h2>選擇品項</h2>" not in saved.text
     for path in ("/production/", one, two):
         assert f'action="{two}" class="production-entry-form"' in client.get(path).text
     assert client.post(one, data=finish(rows[0].id)).location == two
     assert rows[1].ended_at is None
-    saved = client.post(two, data=finish(rows[1].id), follow_redirects=True)
+    saved = client.post(two, data=finish_form(client, two, rows[1].id, actual_end_time="17:45"), follow_redirects=True)
     assert saved.request.path == "/production/" and "請重新掃描品項 QR Code 上工" in saved.text
     assert "<h2>選擇品項</h2>" in saved.text
     assert db.session.query(ProductionRun).count() == 3
@@ -147,7 +185,7 @@ def test_login_csrf_account_and_job_isolation(application):
     assert peer.post(one, data=finish(rows[0].id)).location == one
     assert owner.post(two, data=finish(rows[0].id)).location == two
     assert all(row.ended_at is None for row in rows)
-    assert owner.post(one, data=finish(rows[0].id)).location == "/production/"
+    assert owner.post(one, data=finish_form(owner, one, rows[0].id)).location == "/production/"
     assert rows[1].ended_at is None and rows[2].ended_at is None
 
 
@@ -161,11 +199,40 @@ def test_invalid_input_keeps_run_and_form_values(application):
     assert not db.session.scalar(db.select(ProductionRun.id))
     assert client.post(path, data=form).status_code == 303
     run = db.session.scalar(db.select(ProductionRun))
-    result = client.post(path, data=finish(run.id, actual_quantity="1.75", defect_quantity="2"))
+    result = client.post(path, data=finish_form(client, path, run.id, actual_quantity="1.75", defect_quantity="2"))
     assert result.status_code == 422 and 'value="1.75"' in result.text
     assert "不良數量不可超過實際投入量" in result.text
-    assert client.post(path, data=finish(run.id, actual_quantity="-1")).status_code == 422
+    assert client.post(path, data=finish_form(client, path, run.id, actual_quantity="-1")).status_code == 422
     assert run.ended_at is None
+
+
+def test_edits_and_soft_deletion_invalidate_open_forms_and_allow_a_new_start(application):
+    users, (path, other) = add_staff_and_jobs()
+    client = signed_client(application, users[0])
+    assert client.post(path, data=start_form(client, path)).location == "/production/"
+    run = db.session.scalar(db.select(ProductionRun))
+    old_finish = finish_form(client, path, run.id)
+    old_start = start_form(client, other)
+    run.planned_quantity = Decimal("22.5")
+    run.version += 1
+    production.bump_employee_revision(users[0])
+    db.session.commit()
+    assert client.post(path, data=old_finish).location == path
+    assert client.post(path, data=finish(run.id)).location == path
+    assert client.post(other, data=old_start).location == "/production/"
+    db.session.refresh(run)
+    assert run.ended_at is None and run.planned_quantity == Decimal("22.5")
+    assert db.session.query(ProductionRun).count() == 1
+    edited_finish = finish_form(client, path, run.id)
+    run.deleted_at = production.utcnow()
+    run.version += 1
+    production.bump_employee_revision(users[0])
+    db.session.commit()
+    assert client.post(path, data=edited_finish).location == path
+    assert 'name="action" value="finish"' not in client.get("/production/").text
+    assert client.post(path, data=start_form(client, path)).location == "/production/"
+    replacement = db.session.scalars(db.select(ProductionRun).where(ProductionRun.deleted_at.is_(None))).one()
+    assert replacement.id != run.id and replacement.ended_at is None
 
 
 def test_simultaneous_start_and_finish(tmp_path):
@@ -191,7 +258,8 @@ def test_simultaneous_start_and_finish(tmp_path):
         post_together([start_form(client, path) for client in clients])
         with app.app_context():
             run_id = db.session.scalars(db.select(ProductionRun.id)).one()
-        post_together([finish(run_id, actual_quantity="10"), finish(run_id, actual_quantity="12")])
+        post_together([finish_form(client, path, run_id, actual_quantity=quantity)
+                       for client, quantity in zip(clients, ("10", "12"))])
         with app.app_context():
             run = db.session.scalars(db.select(ProductionRun)).one()
             assert run.ended_at and run.actual_quantity in (Decimal("10"), Decimal("12"))

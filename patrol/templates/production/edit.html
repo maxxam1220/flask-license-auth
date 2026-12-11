@@ -1,0 +1,40 @@
+{% extends 'production/base.html' %}
+{% from '_ui.html' import csrf %}
+{% set title = '編輯報工' %}
+{% macro stamp(name, label, value) %}
+  <label>{{ label }}
+    <input type="datetime-local" name="{{ name }}" step="1" required
+           {% if name == 'started_at' %}min="{{ local_datetime(value).date() }}T00:00" max="{{ local_datetime(value).date() }}T23:59:59"{% endif %}
+           value="{{ request.form.get(name, local_datetime(value).replace(tzinfo=none, microsecond=0).isoformat(timespec='seconds')) }}">
+  </label>
+{% endmacro %}
+{% macro amount(name, label, value, minimum) %}
+  <label>{{ label }}
+    <input type="number" inputmode="decimal" name="{{ name }}" min="{{ minimum }}" step="0.001" max="999999999999.999" required value="{{ request.form.get(name, value|production_quantity) }}">
+  </label>
+{% endmacro %}
+{% block content %}
+<div class="page-heading"><div><h1>編輯報工</h1><p>{{ run.user.display_name }} · #{{ run.id }} · {{ '已下工' if run.ended_at else '進行中' }}</p></div></div>
+<section class="panel">
+  <p>原上工日 {{ local_datetime(run.started_at).date() }}</p>
+  {% if error %}<p class="flash flash-error" role="alert">{{ error }}</p>{% endif %}
+  <form method="post" class="production-entry-form">
+    {{ csrf() }}<input type="hidden" name="revision" value="{{ revision }}">
+    <label>品項<select name="job_id" required>
+      {% for job in jobs %}<option value="{{ job.id }}"{% if job.id|string == request.form.get('job_id', run.job_id|string) %} selected{% endif %}>{{ job.name }}</option>{% endfor %}
+    </select></label>
+    {{ amount('planned_quantity', '生產數量', run.planned_quantity, '0.001') }}
+    <label>投入人數<input type="number" inputmode="numeric" name="workers" min="1" max="2147483647" step="1" required value="{{ request.form.get('workers', run.workers) }}"></label>
+    {{ stamp('started_at', '上工時間', run.started_at) }}
+    {% if run.ended_at %}
+      {{ stamp('ended_at', '下工時間', run.ended_at) }}
+      {{ amount('actual_quantity', '實際投入量', run.actual_quantity, '0') }}
+      {{ amount('defect_quantity', '不良數量', run.defect_quantity, '0') }}
+    {% endif %}
+    <div class="production-form-actions">
+      <button type="submit" class="button button-primary">儲存變更</button>
+      <a class="button button-secondary" href="{{ history_url }}">取消</a>
+    </div>
+  </form>
+</section>
+{% endblock %}

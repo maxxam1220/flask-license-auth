@@ -49,6 +49,7 @@ from patrol_access import (EXECUTOR_VISIT_FREQUENCIES, apply_point_scope, can_ac
                            inspection_team_scope, patrol_scope)
 from ready_patrol import ready_patrol_points
 from production import bp as production_bp
+from production_models import ProductionRun
 from daily_rounds import daily2_anytime, next_daily2_slot
 from patrol_calendar import FIXED_FREQUENCIES, scheduled_weekdays, is_fixed_schedule_day, is_excluded_day, obligation_required, has_calendar_year, CALENDAR_COVERAGE_END
 from safety_leave import can_manage_safety_leave, get_safety_leave_dates, register_routes as register_safety_leave
@@ -657,6 +658,31 @@ def create_app(config=None):
                 or db.session.scalar(select(session_revoked()))):
             abort(403, description="系統管理員權限或帳號狀態已更新，請重新登入後再試。")
         return locked
+
+    def lock_production_run(run_id, *, admin_delete=False):
+        # Lock the account(s) before the run, in the same order as a scan.
+        owner_query = select(ProductionRun.user_id).where(
+            ProductionRun.id == run_id, ProductionRun.deleted_at.is_(None))
+        if admin_delete:
+            if g.user.role != "admin":
+                abort(403)
+        else:
+            owner_query = owner_query.where(ProductionRun.user_id == g.user.id)
+        owner = db.session.scalar(owner_query)
+        if owner is None:
+            abort(404)
+        if admin_delete:
+            lock_admin_users(owner)
+        else:
+            lock_current_user()
+        run = db.session.scalar(select(ProductionRun).where(
+            ProductionRun.id == run_id, ProductionRun.user_id == owner, ProductionRun.deleted_at.is_(None)
+        ).with_for_update().execution_options(populate_existing=True))
+        if run is None:
+            abort(404)
+        return run
+
+    app.extensions["production_lock_run"] = lock_production_run
 
     def device_binding():
         token = request.cookies.get(DEVICE_COOKIE, "")

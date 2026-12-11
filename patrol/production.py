@@ -1,5 +1,5 @@
 """Start and finish a manufacturing run by scanning its stable job QR code."""
-from datetime import timezone
+from datetime import datetime, time, timezone
 from decimal import Decimal
 import re
 
@@ -8,12 +8,15 @@ from sqlalchemy import func, literal, or_, select, update
 from sqlalchemy.orm import joinedload
 
 from models import TAIPEI, db, utcnow
+from production_maintenance import register_maintenance
 from production_models import ProductionJob, ProductionRun
 from production_qr import register_qrs
 from production_reports import register_reports
+from production_versions import bump_employee_revision, employee_revision, run_revision
 
 
 bp = Blueprint("production", __name__, url_prefix="/production")
+bp.add_app_template_filter(run_revision, "production_run_revision")
 MAX_QUANTITY = Decimal("999999999999.999")
 
 
@@ -33,7 +36,8 @@ def format_quantity(value):
 
 def open_runs(user_id):
     return (select(ProductionRun).options(joinedload(ProductionRun.job))
-            .where(ProductionRun.user_id == user_id, ProductionRun.ended_at.is_(None))
+            .where(ProductionRun.user_id == user_id, ProductionRun.ended_at.is_(None),
+                   ProductionRun.deleted_at.is_(None))
             .order_by(ProductionRun.started_at, ProductionRun.id))
 
 
@@ -66,44 +70,66 @@ def read_quantity(field, label, *, positive=False):
 
 
 def start_revision(employee_id, midnight):
-    # A tab opened before the last overdue finish must never start a new run.
-    # Ordinary same-day finishes don't invalidate other open item forms.
-    recovered = db.session.scalar(select(func.count()).select_from(ProductionRun).where(
-        ProductionRun.user_id == employee_id, ProductionRun.started_at < midnight,
-        ProductionRun.ended_at >= midnight))
-    return f"{midnight.isoformat()}/{recovered}"
+    return f"v2/{midnight.isoformat()}/{employee_revision(employee_id)}"
+
+
+def read_workers():
+    raw_workers = request.form.get("workers", "").strip()
+    if not re.fullmatch(r"[0-9]{1,10}", raw_workers) or not 1 <= int(raw_workers) <= 2147483647:
+        raise ValueError("投入人數請填寫大於零的整數。")
+    return int(raw_workers)
 
 
 def start_run(job, employee_id, latest_id, instant, midnight):
     planned = read_quantity("planned_quantity", "生產數量", positive=True)
-    raw_workers = request.form.get("workers", "").strip()
-    if not re.fullmatch(r"[0-9]{1,10}", raw_workers) or not 1 <= int(raw_workers) <= 2147483647:
-        raise ValueError("投入人數請填寫大於零的整數。")
+    workers = read_workers()
 
     # Check the form's predecessor in the insertion statement itself. A delayed
     # retry of yesterday's form cannot start another run after today's finish.
-    scope = (ProductionRun.user_id == employee_id, ProductionRun.job_id == job.id)
+    scope = (ProductionRun.user_id == employee_id, ProductionRun.job_id == job.id, ProductionRun.deleted_at.is_(None))
     previous = select(func.coalesce(func.max(ProductionRun.id), 0)).where(*scope).scalar_subquery()
     unfinished = select(ProductionRun.id).where(
-        ProductionRun.user_id == employee_id, ProductionRun.ended_at.is_(None),
+        ProductionRun.user_id == employee_id, ProductionRun.ended_at.is_(None), ProductionRun.deleted_at.is_(None),
         or_(ProductionRun.job_id == job.id, ProductionRun.started_at < midnight)).exists()
     source = select(literal(job.id), literal(employee_id), literal(planned, ProductionRun.planned_quantity.type),
-                    literal(int(raw_workers)), literal(instant)).where(previous == latest_id, ~unfinished)
+                    literal(workers), literal(instant)).where(previous == latest_id, ~unfinished)
     inserted_id = db.session.scalar(db.insert(ProductionRun).from_select(
         ["job_id", "user_id", "planned_quantity", "workers", "started_at"], source
     ).returning(ProductionRun.id))
     return inserted_id is not None
 
 
-def finish_run(job, employee_id, run_id, instant):
+def actual_finish_time(run, instant, overdue):
+    if not overdue:
+        if instant < run.started_at:
+            raise ValueError("下工時間不可早於上工時間。")
+        return instant
+    values = request.form.getlist("actual_end_time")
+    if len(values) != 1 or not re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9])?", values[0]):
+        raise ValueError("請填寫原上工日的實際下工時間，格式為 HH:mm 或 HH:mm:ss。")
+    raw = values[0]
+    local_start = run.started_at.replace(tzinfo=timezone.utc).astimezone(TAIPEI)
+    ended = datetime.combine(local_start.date(), time.fromisoformat(raw), tzinfo=TAIPEI)
+    ended = ended.astimezone(timezone.utc).replace(tzinfo=None)
+    # A minute-only entry has no seconds. At the starting minute, keep the
+    # exact start timestamp so a valid zero-minute job never gets negative time.
+    earliest = run.started_at.replace(microsecond=0) if len(raw) == 8 else run.started_at.replace(second=0, microsecond=0)
+    if ended < earliest:
+        raise ValueError("實際下工時間不可早於原上工時間。")
+    return max(ended, run.started_at)
+
+
+def finish_run(run, instant, overdue):
     actual = read_quantity("actual_quantity", "實際投入量")
     defect = read_quantity("defect_quantity", "不良數量")
     if defect > actual:
         raise ValueError("不良數量不可超過實際投入量。")
+    ended = actual_finish_time(run, instant, overdue)
     finished = db.session.execute(update(ProductionRun).where(
-        ProductionRun.id == run_id, ProductionRun.job_id == job.id,
-        ProductionRun.user_id == employee_id, ProductionRun.ended_at.is_(None)
-    ).values(actual_quantity=actual, defect_quantity=defect, ended_at=instant))
+        ProductionRun.id == run.id, ProductionRun.user_id == run.user_id, ProductionRun.job_id == run.job_id,
+        ProductionRun.version == run.version, ProductionRun.deleted_at.is_(None), ProductionRun.ended_at.is_(None)
+    ).values(actual_quantity=actual, defect_quantity=defect, ended_at=ended, finished_recorded_at=instant,
+             version=ProductionRun.version + 1))
     return finished.rowcount == 1
 
 
@@ -125,11 +151,9 @@ def job(token):
                 or request.form.get("expected_run") != str(overdue.id)):
             flash("請先完成最早一筆跨日報工的下工資料。", "warning")
             return redirect(url_for(".job", token=overdue.job.token), code=303)
-    latest = db.session.scalar(select(ProductionRun).where(
-        ProductionRun.user_id == employee.id, ProductionRun.job_id == item.id
-    ).order_by(ProductionRun.id.desc()).limit(1))
-    current = latest if latest and latest.ended_at is None else None
-    expected_id = latest.id if latest else 0
+    current = next((row for row in pending if row.job_id == item.id), None)
+    expected_id = current.id if current else db.session.scalar(select(func.coalesce(func.max(ProductionRun.id), 0)).where(
+        ProductionRun.user_id == employee.id, ProductionRun.job_id == item.id, ProductionRun.deleted_at.is_(None)))
     revision = None if current else start_revision(employee.id, midnight)
     error = None
     if request.method == "POST":
@@ -142,14 +166,15 @@ def job(token):
                         flash("報工狀態已更新，請重新掃描品項 QR Code 上工。", "warning")
                         return redirect(url_for(".home"), code=303)
                     changed = start_run(item, employee.id, expected_id, instant, midnight)
-                elif action == "finish" and current:
-                    changed = finish_run(item, employee.id, current.id, instant)
+                elif action == "finish" and current and request.form.get("finish_revision") == run_revision(current):
+                    changed = finish_run(current, instant, overdue is not None)
         except ValueError as exc:
             error = str(exc)
         else:
             if changed:
                 message = f"{item.name} 已{'上工' if action == 'start' else '下工'}。"
                 if overdue:
+                    bump_employee_revision(employee.id)
                     message += ("還有跨日報工尚未下工，請接著補下工。" if more_overdue else "請重新掃描品項 QR Code 上工。")
                 db.session.commit()
                 flash(message, "success")
@@ -165,3 +190,4 @@ def job(token):
 
 register_qrs(bp)
 register_reports(bp)
+register_maintenance(bp)

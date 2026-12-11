@@ -26,7 +26,11 @@ class ProductionRun(db.Model):
     defect_quantity = db.Column(db.Numeric(15, 3))
     started_at = db.Column(db.DateTime, nullable=False, default=utcnow, index=True)
     ended_at = db.Column(db.DateTime)
+    finished_recorded_at = db.Column(db.DateTime)
+    deleted_at = db.Column(db.DateTime)
+    version = db.Column(db.Integer, nullable=False, default=1, server_default="1")
 
+    __mapper_args__ = {"version_id_col": version, "version_id_generator": False}
     job = db.relationship(ProductionJob)
     user = db.relationship("User")
     __table_args__ = (
@@ -38,5 +42,6 @@ class ProductionRun(db.Model):
             name="production_valid_finish"),
         db.Index("ix_production_employee_job_run", "user_id", "job_id", "id"),
         db.Index("uq_production_open_employee_job", "user_id", "job_id", unique=True,
-                 sqlite_where=ended_at.is_(None), postgresql_where=ended_at.is_(None)),
+                 sqlite_where=db.and_(ended_at.is_(None), deleted_at.is_(None)),
+                 postgresql_where=db.and_(ended_at.is_(None), deleted_at.is_(None))),
     )

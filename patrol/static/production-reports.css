@@ -8,6 +8,7 @@
 .production-report-table .cell-hint { display: block; }
 .production-report-table time { font-variant-numeric: tabular-nums; }
 .production-report-table td { overflow-wrap: anywhere; }
+.production-record-actions { display: flex; flex-wrap: wrap; gap: .65rem; }
 @media (max-width: 760px) {
   .production-report-filter { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .production-report-filter input, .production-report-filter select { width: 100%; min-width: 0; }

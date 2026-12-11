@@ -28,6 +28,14 @@
     <input type="hidden" name="expected_run" value="{{ expected_id }}">
     {% if run %}
       <input type="hidden" name="action" value="finish">
+      <input type="hidden" name="finish_revision" value="{{ run|production_run_revision }}">
+      {% if run.started_at < midnight %}
+        <label for="actual-end-time">實際下工時間</label>
+        <div class="production-end-time">
+          <p id="actual-end-date">下工日期固定為原上工日 <strong>{{ run.started_at|localdate }}</strong></p>
+          <input id="actual-end-time" type="time" name="actual_end_time" step="60" min="{{ run.started_at|shorttime }}" aria-describedby="actual-end-date" value="{{ request.form.get('actual_end_time', '') }}" required>
+        </div>
+      {% endif %}
       <label for="actual-quantity">實際投入量</label>
       <input id="actual-quantity" type="number" inputmode="decimal" name="actual_quantity" min="0" step="0.001" max="999999999999.999" value="{{ request.form.get('actual_quantity', run.planned_quantity|production_quantity) }}" required>
       <label for="defect-quantity">不良數量</label>

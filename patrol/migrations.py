@@ -20,7 +20,7 @@ from safety_leave import SafetyLeaveExclusion
 from production_models import ProductionJob, ProductionRun
 
 
-LATEST_VERSION = 21
+LATEST_VERSION = 22
 MIGRATION_LOCK_ID = 714032610302
 BASE_TABLES = frozenset({
     "patrol_users", "patrol_points", "patrol_point_schedules",
@@ -146,6 +146,13 @@ def _upgrade_locked(connection) -> int:
         if current < 21:
             ProductionJob.__table__.create(connection, checkfirst=True)
             ProductionRun.__table__.create(connection, checkfirst=True)
+        if current < 22:
+            _add_missing_columns(connection, User.__tablename__, [User.__table__.c.production_revision])
+            runs = ProductionRun.__table__
+            _add_missing_columns(connection, runs.name, [runs.c.finished_recorded_at, runs.c.deleted_at, runs.c.version])
+            open_index = next(index for index in runs.indexes if index.name == "uq_production_open_employee_job")
+            open_index.drop(connection, checkfirst=True)
+            open_index.create(connection)
 
     version_table.create(connection, checkfirst=True)
     _validate_current(connection)
@@ -589,12 +596,21 @@ def _validate_current(connection):
                                    SafetyLeaveExclusion.__tablename__, ProductionJob.__tablename__, ProductionRun.__tablename__}
     if not expected_tables <= set(inspector.get_table_names()):
         raise SchemaMigrationError("Required patrol tables are missing after migration.")
+    runs = ProductionRun.__tablename__
+    if not {"deleted_at", "finished_recorded_at"} <= _column_names(connection, runs):
+        raise SchemaMigrationError("Manufacturing completion and deletion timestamps are missing.")
+    open_index = next((i for i in inspector.get_indexes(runs) if i["name"] == "uq_production_open_employee_job"), {})
+    predicate = str(open_index.get("dialect_options", {}).get(f"{connection.dialect.name}_where", ""))
+    if (not open_index.get("unique") or open_index.get("column_names") != ["user_id", "job_id"]
+            or re.sub(r'[()"\s]', '', predicate.lower()) != "ended_atisnullanddeleted_atisnull"):
+        raise SchemaMigrationError("The active manufacturing run uniqueness index is missing or invalid.")
     _validate_login_events(inspector)
     _validate_offline_submissions(inspector)
     _validate_issue_event_photos(inspector)
     _validate_safety_leave(inspector)
     for table_name, required in {
-        User.__tablename__: ("general_manager_title", "engineering_inspector_title", "ui_language", "simple_executor_ui"),
+        User.__tablename__: ("general_manager_title", "engineering_inspector_title", "ui_language", "simple_executor_ui", "production_revision"),
+        ProductionRun.__tablename__: ("version",),
         "patrol_points": ("category", "workflow_mode", "inspection_team"),
         "patrol_point_schedules": ("category", "workflow_mode", "legacy_unscheduled"),
         "patrol_inspections": ("category", "slot", "note", "is_abnormal", "workflow_mode", "legacy_slot_repeat", "legacy_unscheduled",

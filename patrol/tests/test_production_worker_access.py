@@ -9,7 +9,7 @@ from models import Inspection, InspectionPhoto, TAIPEI, User, db
 from production_models import ProductionJob, ProductionRun
 from test_app import PASSWORD, application, approve_browser, login, record, rendered_contexts, seeded
 from test_classification_management import form_revision
-from test_production_flow import start_form
+from test_production_flow import finish_form, start_form
 
 
 def sign_in(client, username, password, path="/production/login", **fields):
@@ -111,8 +111,8 @@ def test_worker_uses_item_qr_personal_history_and_loses_session_after_admin_rese
     assert staff.post(job_url, data=start_form(staff, job_url, planned_quantity="10.125",
                                                workers="2")).location == "/production/"
     run = db.session.scalar(select(ProductionRun).where(ProductionRun.user_id == employee.id))
-    assert staff.post(job_url, data={"action": "finish", "expected_run": str(run.id),
-                                    "actual_quantity": "9.125", "defect_quantity": "0.125"}).location == "/production/"
+    assert staff.post(job_url, data=finish_form(staff, job_url, run.id, actual_quantity="9.125",
+                                                defect_quantity="0.125")).location == "/production/"
     db.session.refresh(run)
     assert (run.workers, run.actual_quantity, run.defect_quantity) == (2, Decimal("9.125"), Decimal("0.125"))
     db.session.add(ProductionRun(user_id=seeded["colleague"].id, job_id=item.id, planned_quantity=23, workers=4,

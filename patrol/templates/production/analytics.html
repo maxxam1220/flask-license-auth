@@ -4,6 +4,8 @@
 <section class="panel spaced" aria-labelledby="report-title">
   <div class="section-heading"><h2 id="report-title">品項統計</h2>
     <span class="count-label">共 {{ runs }} 筆 · 已下工 {{ finished }} 筆 · 進行中 {{ runs - finished }} 筆</span></div>
+  <p><a class="button button-secondary" href="{{ url_for('production.export_analytics', **filters) }}">匯出 Excel</a></p>
+  <p class="production-report-note">Excel 沿用本次查詢的品項、上工日期和報工編號範圍，依匯出時最新的更正與刪除結果統計。</p>
   {% if report %}
   <p class="production-report-note">投入人次與生產數量包含進行中的作業。實際投入量與不良數量僅計入已下工作業，不良率以品項的不良總量除以實際投入總量。</p>
   <div class="table-scroll production-report-table"><table aria-labelledby="report-title">

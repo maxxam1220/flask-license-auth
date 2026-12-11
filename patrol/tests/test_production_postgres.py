@@ -16,7 +16,7 @@ from test_app import PASSWORD
 from test_migrations import snapshot
 from test_postgres import engine, schema_signature
 from test_postgres_features import postgres_app
-from test_production_flow import start_form
+from test_production_flow import finish_form, start_form
 
 
 pytestmark = pytest.mark.skipif(not os.environ.get("PATROL_TEST_POSTGRES_URL"),
@@ -113,13 +113,13 @@ def test_same_employee_concurrent_start_and_finish_commit_one_submission(postgre
         run_id = run.id
         start_time = run.started_at
 
-    finishes = [dict(action="finish", expected_run=str(run_id), actual_quantity=f"{i + 2}.875", defect_quantity=f"{i}.125")
-                for i in range(len(clients))]
+    finishes = [finish_form(client, job_url, run_id, actual_quantity=f"{i + 2}.875", defect_quantity=f"{i}.125")
+                for i, client in enumerate(clients)]
     accepted = competing_submissions(finishes)
     with postgres_app.app_context():
         run, = db.session.scalars(select(ProductionRun)).all()
         assert (run.id, run.started_at) == (run_id, start_time)
-        assert run.ended_at >= start_time
+        assert run.ended_at >= start_time and run.finished_recorded_at == run.ended_at
         assert (run.actual_quantity, run.defect_quantity) == (
             Decimal(finishes[accepted]["actual_quantity"]), Decimal(finishes[accepted]["defect_quantity"]))
 
@@ -172,10 +172,11 @@ def test_previous_day_run_must_finish_before_a_fresh_scan_can_start_another_item
         before_lock.wait(timeout=15)
         return account_lock()
 
+    recovery = finish_form(employee_client, old_path, original_id, actual_end_time="23:59",
+                           actual_quantity="7.875", defect_quantity="0.125")
     with monkeypatch.context() as patch, ThreadPoolExecutor(max_workers=2) as pool:
         patch.setitem(postgres_app.extensions, "production_lock_user", competing_lock)
-        finish_request = pool.submit(employee_client.post, old_path, data={
-            "action": "finish", "expected_run": str(original_id), "actual_quantity": "7.875", "defect_quantity": "0.125"})
+        finish_request = pool.submit(employee_client.post, old_path, data=recovery)
         stale_request = pool.submit(second_tab.post, new_path, data=old_tab)
         assert finish_request.result(timeout=25).status_code == 303
         refused = stale_request.result(timeout=25)
@@ -185,7 +186,8 @@ def test_previous_day_run_must_finish_before_a_fresh_scan_can_start_another_item
     assert employee_client.post(new_path, data=old_tab).location == "/production/"
     with postgres_app.app_context():
         closed, = db.session.scalars(select(ProductionRun)).all()
-        assert (closed.job_id, closed.started_at, closed.ended_at) == (old_job_id, before_midnight, after_midnight)
+        assert (closed.job_id, closed.started_at, closed.ended_at) == (old_job_id, before_midnight, before_midnight)
+        assert closed.finished_recorded_at == after_midnight
         assert (closed.actual_quantity, closed.defect_quantity) == (Decimal("7.875"), Decimal(".125"))
 
     refreshed = start_form(employee_client, new_path, workers="2", planned_quantity="9.5")
@@ -194,6 +196,6 @@ def test_previous_day_run_must_finish_before_a_fresh_scan_can_start_another_item
     assert employee_client.post(new_path, data=refreshed).location == "/production/"
     with postgres_app.app_context():
         closed, current = db.session.scalars(select(ProductionRun).order_by(ProductionRun.id)).all()
-        assert closed.id == original_id and closed.ended_at == after_midnight
+        assert closed.id == original_id and closed.ended_at == before_midnight
         assert (current.job_id, current.planned_quantity, current.workers, current.ended_at) == (
             new_job_id, Decimal("9.5"), 2, None)

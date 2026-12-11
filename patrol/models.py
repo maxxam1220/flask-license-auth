@@ -61,6 +61,7 @@ class User(db.Model):
     display_name = db.Column(db.String(100), nullable=False)
     password_hash = db.Column(db.String(512), nullable=False)
     role = db.Column(db.String(20), nullable=False, default="inspector")
+    production_revision = db.Column(db.BigInteger, nullable=False, default=0, server_default="0")
     # NULL means unassigned; no patrol scope is inferred from names or roles.
     patrol_category = db.Column(db.String(20), db.CheckConstraint(
         "patrol_category IN ('safety', 'general')", name="patrol_user_category_allowed"), nullable=True)

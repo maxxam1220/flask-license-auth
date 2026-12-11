@@ -453,6 +453,7 @@ def test_v2_upgrade_preserves_old_columns_and_backfills_abnormal_once(engine, ve
                                              "ALTER TABLE PATROL_USERS ADD COLUMN ENGINEERING_INSPECTOR_TITLE",
                                              "ALTER TABLE PATROL_USERS ADD COLUMN UI_LANGUAGE",
                                              "ALTER TABLE PATROL_USERS ADD COLUMN SIMPLE_EXECUTOR_UI",
+                                             "ALTER TABLE PATROL_USERS ADD COLUMN PRODUCTION_REVISION",
                                              "ALTER TABLE PATROL_POINTS ADD COLUMN DELETED_AT",
                                              "ALTER TABLE PATROL_POINTS ADD COLUMN INSPECTION_TEAM",
                                              "ALTER TABLE PATROL_POINTS ADD COLUMN PENDING_FREQUENCY",
