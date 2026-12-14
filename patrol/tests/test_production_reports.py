@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from html import unescape
 from io import BytesIO
@@ -10,6 +10,7 @@ from openpyxl import load_workbook
 
 from models import User, db
 from production_models import ProductionJob, ProductionRun
+from production_reports import DAILY_HEADERS, daily_analytics_rows
 from test_app import actors_only, application, login, make_test_users, rendered_contexts
 from test_postgres_features import postgres_app
 
@@ -19,7 +20,11 @@ DAY = {"date_from": "2026-12-10", "date_to": "2026-12-10"}
 
 @pytest.fixture
 def records(actors_only):
-    worker, colleague = actors_only["inspector"], actors_only["colleague"]
+    return seed_records(actors_only)
+
+
+def seed_records(people):
+    worker, colleague = people["inspector"], people["colleague"]
     colleague.patrol_category = "general"
     colleague.general_manager_title = True
     job = ProductionJob(name="分裝測試", created_by_id=worker.id)
@@ -39,7 +44,7 @@ def records(actors_only):
     overnight = run(colleague, job, "2.655", 2, "2026-12-10 15:45", "2026-12-10 16:15", "1.5", ".25")
     ongoing = run(worker, job, "1.5", 1, "2026-12-10 12:00")
     zero = run(colleague, other, "1", 1, "2026-12-10 08:00", "2026-12-10 08:30", "0", "0")
-    run(colleague, other, "500", 1, "2026-12-09 15:59:59", "2026-12-09 18:00", "500", "10")
+    run(colleague, other, "500", 1, "2026-12-09 15:59:59.999999", "2026-12-09 18:00", "500", "10")
     run(colleague, other, "200", 1, "2026-12-10 16:00")
     db.session.commit()
     return dict(job=job, other=other, midnight=midnight, overnight=overnight, ongoing=ongoing, zero=zero)
@@ -233,3 +238,47 @@ def test_postgres_streams_grouped_numeric_values_into_excel(postgres_app):
         assert row[-1].number_format == "0.00%"
     finally:
         report.close()
+
+
+@pytest.mark.parametrize("app_fixture", ["application", "postgres_app"])
+def test_daily_item_summary_tracks_current_runs_by_local_start_day(request, app_fixture):
+    app = request.getfixturevalue(app_fixture)
+    with app.app_context():
+        assert daily_analytics_rows() == []
+        people = make_test_users()
+        db.session.flush()
+        rows = seed_records(people)
+        rows["job"].name, rows["other"].name = "A 品項", "B 品項"
+        rows["overnight"].finished_recorded_at = datetime(2026, 12, 12, 3)
+        db.session.commit()
+        assert DAILY_HEADERS == ("日期", "品項", "已完工", "進行中", "投入人次", "生產數量", "實際投入量", "不良數量", "不良率")
+        day9, day10, day11 = (date(2026, 12, n) for n in (9, 10, 11))
+        expected = [
+            (day9, "B 品項", 1, 0, 1, 500, 500, 10, Decimal(".02")),
+            (day10, "A 品項", 2, 1, 6, Decimal("16.5"), 10, Decimal(".5"), Decimal(".05")),
+            (day10, "B 品項", 1, 0, 1, 1, 0, 0, None),
+            (day11, "B 品項", 0, 1, 1, 200, None, None, None),
+        ]
+        assert daily_analytics_rows() == expected
+
+        # A correction changes the item's start day and input amount. A late
+        # completion keeps its own start day. Soft-deleted output disappears.
+        rows["ongoing"].started_at = datetime(2025, 1, 1, 0, 20)
+        rows["ongoing"].planned_quantity = Decimal("3.125")
+        rows["midnight"].deleted_at = datetime(2026, 12, 13, 2)
+        rows["overnight"].actual_quantity = Decimal("2.5")
+        db.session.commit()
+        expected[1] = (day10, "A 品項", 1, 0, 2, Decimal("2.655"), Decimal("2.5"), Decimal(".25"), Decimal(".1"))
+        expected.insert(0, (date(2025, 1, 1), "A 品項", 0, 1, 1, Decimal("3.125"), None, None, None))
+        synced = daily_analytics_rows()
+        assert synced == expected
+
+        # Compare the destination's day rows with the same date in the UI.
+        client = app.test_client()
+        login(client, "manager")
+        with rendered_contexts(app) as rendered:
+            assert client.get("/production/analytics", query_string=DAY).status_code == 200
+            ui = rendered[-1][1]["report"]
+        assert [row[1:] for row in synced if row[0] == day10] == [
+            (r.name, r.finished, r.runs - r.finished, r.workers, r.planned, r.actual, r.defects,
+             r.defects / r.actual if r.actual else None) for r in ui]

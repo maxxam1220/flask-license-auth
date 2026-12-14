@@ -7,3 +7,4 @@ waitress>=3.0,<4
 tzdata>=2025.1
 pillow-heif>=1.8.1,<2
 openpyxl>=3.1.5,<3.2
+google-auth[requests]>=2.35,<3

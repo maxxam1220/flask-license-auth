@@ -5,6 +5,7 @@
 instance/
 *.key
 *.pem
+patrol-inspection*.json
 
 # Python environments and generated data
 .venv/

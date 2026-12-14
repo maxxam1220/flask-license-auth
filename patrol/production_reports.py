@@ -3,11 +3,14 @@ from datetime import date, datetime, time, timedelta, timezone
 from tempfile import SpooledTemporaryFile
 
 from flask import abort, g, render_template, request, send_file
-from sqlalchemy import func, select
+from sqlalchemy import Date, cast, func, select
 from sqlalchemy.orm import joinedload
 
 from models import TAIPEI, db
 from production_models import ProductionJob, ProductionRun
+
+
+DAILY_HEADERS = ("日期", "品項", "已完工", "進行中", "投入人次", "生產數量", "實際投入量", "不良數量", "不良率")
 
 
 def can_manage_reports(user):
@@ -64,6 +67,47 @@ def _report_selection(*, show_choices=True):
     return filters, conditions, jobs
 
 
+def _analytics_query(conditions, *, day=None):
+    by_day = (day.label("work_day"),) if day is not None else ()
+    finished = ProductionRun.ended_at.is_not(None)
+    return (select(
+        *by_day, ProductionJob.id, ProductionJob.name,
+        func.count(ProductionRun.id).label("runs"),
+        func.count(ProductionRun.ended_at).label("finished"),
+        func.sum(ProductionRun.workers).label("workers"),
+        func.sum(ProductionRun.planned_quantity).label("planned"),
+        func.sum(ProductionRun.actual_quantity).filter(finished).label("actual"),
+        func.sum(ProductionRun.defect_quantity).filter(finished).label("defects"),
+    ).select_from(ProductionRun).join(ProductionJob, ProductionJob.id == ProductionRun.job_id)
+        .where(*conditions).group_by(*by_day, ProductionJob.id, ProductionJob.name)
+        .order_by(*by_day, ProductionJob.name, ProductionJob.id))
+
+
+def _sqlite_taipei_day(utc_timestamp):
+    instant = datetime.fromisoformat(utc_timestamp).replace(tzinfo=timezone.utc)
+    return instant.astimezone(TAIPEI).date().isoformat()
+
+
+def _defect_rate(row):
+    return row.defects / row.actual if row.actual else None
+
+
+def daily_analytics_rows():
+    """Return all current, undeleted daily item totals for an authorized sync."""
+    connection = db.session.connection()
+    if connection.dialect.name == "sqlite":
+        # SQLite has no IANA timezone conversion. Use the same local calendar
+        # as the range filters, without rounding instants just before midnight.
+        connection.connection.driver_connection.create_function("production_taipei_day", 1, _sqlite_taipei_day)
+        day = func.production_taipei_day(ProductionRun.started_at, type_=Date)
+    else:
+        local_time = func.timezone(TAIPEI.key, func.timezone("UTC", ProductionRun.started_at))
+        day = cast(local_time, Date)
+    query = _analytics_query([ProductionRun.deleted_at.is_(None)], day=day)
+    return [(row.work_day, row.name, row.finished, row.runs - row.finished, row.workers,
+             row.planned, row.actual, row.defects, _defect_rate(row)) for row in db.session.execute(query)]
+
+
 def _analytics_download(filters, jobs, rows):
     from openpyxl import Workbook
     from openpyxl.cell import WriteOnlyCell
@@ -93,14 +137,12 @@ def _analytics_download(filters, jobs, rows):
     stats.freeze_panes = "B2"
     for i, width in enumerate((40, 14, 14, 16, 20, 20, 20, 14), 1):
         stats.column_dimensions[get_column_letter(i)].width = width
-    headers = ("品項", "已完工", "進行中", "投入人次", "生產數量", "實際投入量", "不良數量", "不良率")
-    stats.append([cell(stats, label, heading=True) for label in headers])
+    stats.append([cell(stats, label, heading=True) for label in DAILY_HEADERS[1:]])
     runs = finished = item_count = 0
     for row in rows:
-        rate = row.defects / row.actual if row.actual else None
         stats.append([cell(stats, row.name), row.finished, row.runs - row.finished, row.workers,
                       quantity(row.planned), quantity(row.actual), quantity(row.defects),
-                      cell(stats, rate, number_format="0.00%")])
+                      cell(stats, _defect_rate(row), number_format="0.00%")])
         runs += row.runs
         finished += row.finished
         item_count += 1
@@ -156,18 +198,7 @@ def register_reports(bp):
             abort(403, description="僅限系統管理員查看製造報工分析。")
         export = request.endpoint == "production.export_analytics"
         filters, conditions, jobs = _report_selection(show_choices=not export)
-        finished = ProductionRun.ended_at.is_not(None)
-        query = (select(
-            ProductionJob.id, ProductionJob.name,
-            func.count(ProductionRun.id).label("runs"),
-            func.count(ProductionRun.ended_at).label("finished"),
-            func.sum(ProductionRun.workers).label("workers"),
-            func.sum(ProductionRun.planned_quantity).label("planned"),
-            func.sum(ProductionRun.actual_quantity).filter(finished).label("actual"),
-            func.sum(ProductionRun.defect_quantity).filter(finished).label("defects"),
-        ).select_from(ProductionRun).join(ProductionJob, ProductionJob.id == ProductionRun.job_id)
-            .where(*conditions).group_by(ProductionJob.id, ProductionJob.name)
-            .order_by(ProductionJob.name, ProductionJob.id))
+        query = _analytics_query(conditions)
         if export:
             with db.session.execute(query.execution_options(yield_per=256)) as rows:
                 return _analytics_download(filters, jobs, rows)

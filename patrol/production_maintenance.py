@@ -10,6 +10,7 @@ from sqlalchemy.orm.exc import StaleDataError
 
 from models import AuditLog, TAIPEI, db, utcnow
 from production_models import ProductionJob, ProductionRun
+from production_sheet_sync import notify_sheet_sync
 from production_versions import bump_employee_revision, run_revision
 
 
@@ -106,6 +107,7 @@ def save_changes(run, changes, action):
     try:
         bump_employee_revision(run.user_id)
         db.session.commit()
+        notify_sheet_sync()
     except StaleDataError:
         db.session.rollback()
         abort(409, description="這筆報工已更新，請從報工查詢重新開啟。")

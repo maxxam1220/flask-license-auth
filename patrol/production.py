@@ -12,6 +12,7 @@ from production_maintenance import register_maintenance
 from production_models import ProductionJob, ProductionRun
 from production_qr import register_qrs
 from production_reports import register_reports
+from production_sheet_sync import notify_sheet_sync
 from production_versions import bump_employee_revision, employee_revision, run_revision
 
 
@@ -177,6 +178,7 @@ def job(token):
                     bump_employee_revision(employee.id)
                     message += ("還有跨日報工尚未下工，請接著補下工。" if more_overdue else "請重新掃描品項 QR Code 上工。")
                 db.session.commit()
+                notify_sheet_sync()
                 flash(message, "success")
                 return redirect(url_for(".home"), code=303)
             db.session.rollback()

@@ -50,6 +50,7 @@ from patrol_access import (EXECUTOR_VISIT_FREQUENCIES, apply_point_scope, can_ac
 from ready_patrol import ready_patrol_points
 from production import bp as production_bp
 from production_models import ProductionRun
+from production_sheet_sync import configure_sheet_sync
 from daily_rounds import daily2_anytime, next_daily2_slot
 from patrol_calendar import FIXED_FREQUENCIES, scheduled_weekdays, is_fixed_schedule_day, is_excluded_day, obligation_required, has_calendar_year, CALENDAR_COVERAGE_END
 from safety_leave import can_manage_safety_leave, get_safety_leave_dates, register_routes as register_safety_leave
@@ -315,6 +316,7 @@ def create_app(config=None):
     db.init_app(app)
     register_safety_leave(app, now_utc=lambda: now_utc())
     app.register_blueprint(production_bp)
+    configure_sheet_sync(app)
 
     def in_production_site():
         return request.path == "/production" or request.path.startswith("/production/")
