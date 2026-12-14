@@ -4,6 +4,7 @@
 
   const video = dialog.querySelector('video');
   const status = dialog.querySelector('[data-scan-status]');
+  const scanPrompt = Array.from(status.childNodes);
   const retry = dialog.querySelector('[data-scan-retry]');
   const jobPrefix = dialog.dataset.job.split('QR_TOKEN')[0];
   let decoderPromise;
@@ -58,7 +59,7 @@
     const current = attempt;
     if (!dialog.open) dialog.showModal();
     retry.hidden = true;
-    status.textContent = '請允許此網站使用相機。';
+    status.textContent = '請允許此網站使用相機。(Vui lòng cho phép trang web này sử dụng camera.)';
 
     function fail(message) {
       if (current !== attempt) return;
@@ -67,7 +68,7 @@
       retry.hidden = false;
     }
     if (!navigator.mediaDevices?.getUserMedia) {
-      fail('此瀏覽器無法開啟相機。');
+      fail('此瀏覽器無法開啟相機。(Trình duyệt này không thể mở camera.)');
       return;
     }
     try {
@@ -80,13 +81,15 @@
       }
       stream = acquired;
       for (const track of stream.getVideoTracks()) {
-        track.addEventListener('ended', () => fail('相機已中斷，請重新開啟。'), { once: true });
+        track.addEventListener('ended', () => fail('相機已中斷，請重新開啟。(Camera đã ngắt kết nối. Vui lòng mở lại.)'), { once: true });
       }
       video.srcObject = acquired;
       await video.play();
     } catch (error) {
       const denied = error.name === 'NotAllowedError' || error.name === 'SecurityError';
-      fail(denied ? '相機權限未開啟。請在瀏覽器設定中允許使用相機。' : '無法開啟相機，請確認鏡頭可供使用。');
+      fail(denied
+        ? '相機權限未開啟。請在瀏覽器設定中允許使用相機。(Chưa cấp quyền sử dụng camera. Vui lòng cho phép sử dụng camera trong phần cài đặt trình duyệt.)'
+        : '無法開啟相機，請確認鏡頭可供使用。(Không thể mở camera. Vui lòng kiểm tra xem camera có sẵn sàng để sử dụng không.)');
       return;
     }
     if (current !== attempt) return;
@@ -97,7 +100,7 @@
       const canvas = document.createElement('canvas');
       const context = canvas.getContext('2d', { willReadFrequently: true });
       if (!context) throw new Error('canvas');
-      status.textContent = '請將鏡頭對準品項或通用入口 QR Code。';
+      status.replaceChildren(...scanPrompt);
       function read() {
         if (current !== attempt) return;
         try {
@@ -113,21 +116,21 @@
               const path = destination(result.data);
               if (path) {
                 dismiss();
-                if (draftForms.size && !window.confirm('畫面有尚未送出的內容。要離開並開啟掃描結果嗎？')) return;
+                if (draftForms.size && !window.confirm('畫面有尚未送出的內容。要離開並開啟掃描結果嗎？(Bạn còn dữ liệu chưa gửi. Bạn có muốn rời trang này để mở kết quả quét không?)')) return;
                 location.assign(path);
                 return;
               }
-              status.textContent = '請掃描本站的製造報工 QR Code。';
+              status.textContent = '請掃描本站的製造報工 QR Code。(Vui lòng quét mã QR báo công sản xuất của trang web này.)';
             }
           }
           timer = setTimeout(read, 160);
         } catch {
-          fail('無法讀取相機畫面，請重新開啟。');
+          fail('無法讀取相機畫面，請重新開啟。(Không thể đọc hình ảnh từ camera. Vui lòng mở lại camera.)');
         }
       }
       read();
     } catch {
-      fail('無法載入 QR Code 辨識功能，請重試。');
+      fail('無法載入 QR Code 辨識功能，請重試。(Không thể tải chức năng nhận diện mã QR. Vui lòng thử lại.)');
     }
   }
 

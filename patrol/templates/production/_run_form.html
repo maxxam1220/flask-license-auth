@@ -1,28 +1,29 @@
 {% from '_ui.html' import csrf %}
+{% from 'production/_bilingual.html' import bi %}
 <section class="panel">
   {% if run %}
     {% if run.started_at < midnight %}
-      <h2 class="flash flash-warning">上次報工尚未下工</h2>
+      <h2 class="flash flash-warning">{{ bi('上次報工尚未下工', 'Bạn chưa ghi nhận giờ kết thúc của lần báo công trước') }}</h2>
       {% if more_overdue %}
-        <p>{% if scanned_item %}你掃描的是 {{ scanned_item.name }}。{% endif %}請先送出 {{ item.name }} 的下工資料，再依序完成其他跨日報工。</p>
+        <p>{% if scanned_item %}你掃描的是 {{ scanned_item.name }}。{% endif %}請先送出 {{ item.name }} 的下工資料，再依序完成其他跨日報工。<span class="production-vi" lang="vi">({% if scanned_item %}Bạn đã quét mã của {{ scanned_item.name }}. {% endif %}Hãy gửi thông tin kết thúc cho {{ item.name }} trước, sau đó lần lượt hoàn tất các báo công còn lại từ những ngày trước.)</span></p>
       {% elif scanned_item %}
-        <p>你掃描的是 {{ scanned_item.name }}。請先送出 {{ item.name }} 的下工資料，再重新掃描 {{ scanned_item.name }} 上工。</p>
+        <p>你掃描的是 {{ scanned_item.name }}。請先送出 {{ item.name }} 的下工資料，再重新掃描 {{ scanned_item.name }} 上工。<span class="production-vi" lang="vi">(Bạn đã quét mã của {{ scanned_item.name }}. Hãy gửi thông tin kết thúc cho {{ item.name }} trước, sau đó quét lại mã của {{ scanned_item.name }} để bắt đầu.)</span></p>
       {% else %}
-        <p>請先送出這筆下工資料，再重新掃描品項 QR Code 上工。</p>
+        <p>{{ bi('請先送出這筆下工資料，再重新掃描品項 QR Code 上工。', 'Hãy gửi thông tin kết thúc cho lần báo công này trước, sau đó quét lại mã QR của mặt hàng để bắt đầu.') }}</p>
       {% endif %}
     {% else %}
-      <h2>進行中 · 填寫下工資料</h2>
+      <h2>{{ bi('進行中 · 填寫下工資料', 'Đang thực hiện · Nhập thông tin kết thúc') }}</h2>
     {% endif %}
     <dl class="production-run-details">
-      <dt>品項</dt><dd>{{ item.name }}</dd>
-      <dt>原上工時間</dt><dd><time>{{ run.started_at|localtime }}</time></dd>
-      <dt>生產數量</dt><dd>{{ run.planned_quantity|production_quantity }}</dd>
-      <dt>投入人數</dt><dd>{{ run.workers }} 人</dd>
+      <dt>{{ bi('品項', 'Mặt hàng') }}</dt><dd>{{ item.name }}</dd>
+      <dt>{{ bi('原上工時間', 'Giờ bắt đầu đã ghi nhận') }}</dt><dd><time>{{ run.started_at|localtime }}</time></dd>
+      <dt>{{ bi('生產數量', 'Số lượng sản xuất') }}</dt><dd>{{ run.planned_quantity|production_quantity }}</dd>
+      <dt>{{ bi('投入人數', 'Số người tham gia') }}</dt><dd>{{ run.workers }} {{ bi('人', 'người') }}</dd>
     </dl>
   {% else %}
-    <h2>填寫上工資料</h2>
+    <h2>{{ bi('填寫上工資料', 'Nhập thông tin bắt đầu') }}</h2>
   {% endif %}
-  {% if error %}<p class="flash flash-error" role="alert">{{ error }}</p>{% endif %}
+  {% if error %}<p class="flash flash-error" role="alert">{{ t(error) }}</p>{% endif %}
   <form method="post" action="{{ url_for('.job', token=item.token) }}" class="production-entry-form">
     {{ csrf() }}
     <input type="hidden" name="expected_run" value="{{ expected_id }}">
@@ -30,25 +31,25 @@
       <input type="hidden" name="action" value="finish">
       <input type="hidden" name="finish_revision" value="{{ run|production_run_revision }}">
       {% if run.started_at < midnight %}
-        <label for="actual-end-time">實際下工時間</label>
+        <label for="actual-end-time">{{ bi('實際下工時間', 'Giờ kết thúc thực tế') }}</label>
         <div class="production-end-time">
-          <p id="actual-end-date">下工日期固定為原上工日 <strong>{{ run.started_at|localdate }}</strong></p>
+          <p id="actual-end-date">下工日期固定為原上工日 <strong>{{ run.started_at|localdate }}</strong><span class="production-vi" lang="vi">(Ngày kết thúc được cố định theo ngày bắt đầu.)</span></p>
           <input id="actual-end-time" type="time" name="actual_end_time" step="60" min="{{ run.started_at|shorttime }}" aria-describedby="actual-end-date" value="{{ request.form.get('actual_end_time', '') }}" required>
         </div>
       {% endif %}
-      <label for="actual-quantity">實際投入量</label>
+      <label for="actual-quantity">{{ bi('實際投入量', 'Số lượng đầu vào thực tế') }}</label>
       <input id="actual-quantity" type="number" inputmode="decimal" name="actual_quantity" min="0" step="0.001" max="999999999999.999" value="{{ request.form.get('actual_quantity', run.planned_quantity|production_quantity) }}" required>
-      <label for="defect-quantity">不良數量</label>
+      <label for="defect-quantity">{{ bi('不良數量', 'Số lượng lỗi') }}</label>
       <input id="defect-quantity" type="number" inputmode="decimal" name="defect_quantity" min="0" step="0.001" max="999999999999.999" value="{{ request.form.get('defect_quantity', '0') }}" required>
-      <button class="button button-primary" type="submit">下工</button>
+      <button class="button button-primary" type="submit">{{ bi('下工', 'Kết thúc') }}</button>
     {% else %}
       <input type="hidden" name="action" value="start">
       <input type="hidden" name="start_revision" value="{{ start_revision }}">
-      <label for="planned-quantity">生產數量</label>
+      <label for="planned-quantity">{{ bi('生產數量', 'Số lượng sản xuất') }}</label>
       <input id="planned-quantity" type="number" inputmode="decimal" name="planned_quantity" min="0.001" step="0.001" max="999999999999.999" value="{{ request.form.get('planned_quantity', '') }}" required>
-      <label for="workers">投入人數</label>
+      <label for="workers">{{ bi('投入人數', 'Số người tham gia') }}</label>
       <input id="workers" type="number" inputmode="numeric" name="workers" min="1" max="2147483647" step="1" value="{{ request.form.get('workers', '') }}" required>
-      <button class="button button-primary" type="submit">上工</button>
+      <button class="button button-primary" type="submit">{{ bi('上工', 'Bắt đầu') }}</button>
     {% endif %}
   </form>
 </section>

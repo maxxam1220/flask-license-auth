@@ -1,21 +1,22 @@
 {% extends 'production/base.html' %}
 {% from '_ui.html' import csrf %}
-{% set title = '確認刪除報工' %}
+{% from 'production/_bilingual.html' import bi %}
+{% set title = '確認刪除報工(Xác nhận xóa báo công)' %}
 {% block content %}
-<div class="page-heading"><h1>確認刪除報工</h1></div>
+<div class="page-heading"><h1>{{ bi('確認刪除報工', 'Xác nhận xóa báo công') }}</h1></div>
 <section class="panel">
-  <p>刪除後，這筆紀錄會從報工查詢與統計報表中移除。</p>
+  <p>{{ bi('刪除後，這筆紀錄會從報工查詢與統計報表中移除。', 'Sau khi xóa, bản ghi này sẽ không còn xuất hiện trong kết quả tra cứu báo công và báo cáo thống kê.') }}</p>
   <dl class="production-run-details">
-    <dt>紀錄編號</dt><dd>#{{ run.id }}</dd>
-    <dt>品項</dt><dd>{{ run.job.name }}</dd>
-    <dt>報工人</dt><dd>{{ run.user.display_name }}（{{ run.user.username }}）</dd>
-    <dt>上工時間</dt><dd>{{ run.started_at|localtime }}</dd>
-    <dt>下工時間</dt><dd>{{ run.ended_at|localtime if run.ended_at else '進行中' }}</dd>
+    <dt>{{ bi('紀錄編號', 'Mã bản ghi') }}</dt><dd>#{{ run.id }}</dd>
+    <dt>{{ bi('品項', 'Mặt hàng') }}</dt><dd>{{ run.job.name }}</dd>
+    <dt>{{ bi('報工人', 'Người báo công') }}</dt><dd>{{ run.user.display_name }}（{{ run.user.username }}）</dd>
+    <dt>{{ bi('上工時間', 'Giờ bắt đầu') }}</dt><dd>{{ run.started_at|localtime }}</dd>
+    <dt>{{ bi('下工時間', 'Giờ kết thúc') }}</dt><dd>{{ run.ended_at|localtime if run.ended_at else bi('進行中', 'Đang thực hiện') }}</dd>
   </dl>
   <form method="post" class="production-form-actions">
     {{ csrf() }}<input type="hidden" name="revision" value="{{ revision }}">
-    <button type="submit" class="button button-danger">確認刪除這筆報工</button>
-    <a class="button button-secondary" href="{{ history_url }}">取消</a>
+    <button type="submit" class="button button-danger">{{ bi('確認刪除這筆報工', 'Xác nhận xóa bản ghi này') }}</button>
+    <a class="button button-secondary" href="{{ history_url }}">{{ bi('取消', 'Hủy') }}</a>
   </form>
 </section>
 {% endblock %}

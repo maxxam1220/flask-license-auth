@@ -9,6 +9,7 @@ from sqlalchemy.orm import joinedload
 
 from models import TAIPEI, db, utcnow
 from production_maintenance import register_maintenance
+from production_messages import bilingual_message
 from production_models import ProductionJob, ProductionRun
 from production_qr import register_qrs
 from production_reports import register_reports
@@ -19,6 +20,19 @@ from production_versions import bump_employee_revision, employee_revision, run_r
 bp = Blueprint("production", __name__, url_prefix="/production")
 bp.add_app_template_filter(run_revision, "production_run_revision")
 MAX_QUANTITY = Decimal("999999999999.999")
+QUANTITY_LABELS_VI = {
+    "planned_quantity": "Số lượng sản xuất",
+    "actual_quantity": "Số lượng đầu vào thực tế",
+    "defect_quantity": "Số lượng lỗi",
+}
+
+
+@bp.context_processor
+def shop_floor_messages():
+    # The shared flash and error templates use t(). Leave patrol and analytics alone.
+    if request.endpoint in {"production.analytics", "production.export_analytics"}:
+        return {}
+    return {"t": bilingual_message}
 
 
 @bp.before_request
@@ -62,11 +76,13 @@ def home():
 def read_quantity(field, label, *, positive=False):
     raw = request.form.get(field, "").strip()
     if len(raw) > 32 or not re.fullmatch(r"(?:[0-9]+(?:\.[0-9]{0,3})?|\.[0-9]{1,3})", raw):
-        raise ValueError(f"{label}請填寫數字，最多可填到小數點後三位。")
+        raise ValueError(f"{label}請填寫數字，最多可填到小數點後三位。"
+                         f"({QUANTITY_LABELS_VI[field]} phải là số có tối đa 3 chữ số thập phân.)")
     quantity = Decimal(raw)
     if quantity > MAX_QUANTITY or (positive and quantity == 0):
         minimum = "0.001" if positive else "0"
-        raise ValueError(f"{label}須介於 {minimum} 與 {MAX_QUANTITY} 之間。")
+        raise ValueError(f"{label}須介於 {minimum} 與 {MAX_QUANTITY} 之間。"
+                         f"({QUANTITY_LABELS_VI[field]} phải từ {minimum} đến {MAX_QUANTITY}.)")
     return quantity
 
 
@@ -174,12 +190,15 @@ def job(token):
         else:
             if changed:
                 message = f"{item.name} 已{'上工' if action == 'start' else '下工'}。"
+                vi = "Đã bắt đầu." if action == "start" else "Đã kết thúc."
                 if overdue:
                     bump_employee_revision(employee.id)
                     message += ("還有跨日報工尚未下工，請接著補下工。" if more_overdue else "請重新掃描品項 QR Code 上工。")
+                    vi += (" Hãy tiếp tục bổ sung giờ kết thúc cho các lần báo công trước."
+                           if more_overdue else " Hãy quét lại mã QR mặt hàng để bắt đầu.")
                 db.session.commit()
                 notify_sheet_sync()
-                flash(message, "success")
+                flash(f"{message}({vi})", "success")
                 return redirect(url_for(".home"), code=303)
             db.session.rollback()
             flash("這張表單的報工狀態已更新，請確認目前紀錄。", "warning")

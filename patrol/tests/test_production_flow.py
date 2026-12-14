@@ -87,6 +87,7 @@ def test_cross_day_resume_defaults_and_replays(application, monkeypatch):
     form = client.get(path).text
     assert 'value="12.345"' in form and 'value="0"' in form
     assert 'name="actual_end_time"' in form and '固定為原上工日 <strong>2026-12-08' in form
+    assert "(Giờ kết thúc thực tế)" in form and "quét lại mã QR" in form
     closing = finish_form(client, other, run.id, actual_end_time="23:59:52", actual_end_date="2099-01-01")
     assert client.post(other, data=other_form).location == path
     assert client.post(other, data=closing).location == path
@@ -156,14 +157,14 @@ def test_oldest_first_across_items_and_employees(application, monkeypatch):
     assert all(row.ended_at is None for row in rows)
     saved = client.post(one, data=finish_form(client, one, rows[0].id, actual_end_time="14:30"), follow_redirects=True)
     assert saved.request.path == "/production/" and "還有跨日報工尚未下工，請接著補下工" in saved.text
-    assert "請重新掃描品項 QR Code 上工" not in saved.text and "<h2>選擇品項</h2>" not in saved.text
+    assert "請重新掃描品項 QR Code 上工" not in saved.text and "(Chọn mặt hàng)" not in saved.text
     for path in ("/production/", one, two):
         assert f'action="{two}" class="production-entry-form"' in client.get(path).text
     assert client.post(one, data=finish(rows[0].id)).location == two
     assert rows[1].ended_at is None
     saved = client.post(two, data=finish_form(client, two, rows[1].id, actual_end_time="17:45"), follow_redirects=True)
     assert saved.request.path == "/production/" and "請重新掃描品項 QR Code 上工" in saved.text
-    assert "<h2>選擇品項</h2>" in saved.text
+    assert "選擇品項" in saved.text and "(Chọn mặt hàng)" in saved.text
     assert db.session.query(ProductionRun).count() == 3
     assert client.post(two, data=start_form(client, two, rows[1].id)).location == "/production/"
 

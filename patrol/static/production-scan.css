@@ -19,7 +19,17 @@
 #production-scanner [data-scan-status] { font-weight: 600; }
 .production-print { font-family: system-ui, sans-serif; color: #152b2d; background: #f4f6f5; padding: 1rem; margin: 0; }
 .production-print main { max-width: 200mm; margin: auto; }
-.production-print-tools { display: flex; align-items: center; justify-content: space-between; padding-bottom: 1rem; }
+.production-print-tools { display: flex; flex-wrap: wrap; gap: .8rem; align-items: center; justify-content: space-between; padding-bottom: 1rem; }
+.production-print .production-vi { display: block; line-height: 1.4; }
+.production-print-help { margin-top: 0; }
+.production-scanner-head button { flex: none; }
+#production-scanner .production-vi { display: block; margin-inline-start: 0; }
+@media (max-width: 560px) {
+  .production-qr-create :is(input, button), .production-qr-panel form > .button { width: 100%; }
+  .production-qr-list li { gap: .5rem; }
+  .production-qr-list .production-vi { display: block; margin-inline-start: 0; }
+  .production-scanner-head { gap: .5rem; }
+}
 .production-print-sheet { display: grid; grid-template-columns: repeat(auto-fill, 50mm); justify-content: start; margin-bottom: 1rem; }
 .production-print-label {
   box-sizing: border-box; display: flex; flex-direction: column; align-items: center; justify-content: center;

@@ -1,25 +1,27 @@
+{% from 'production/_bilingual.html' import bi %}
 <!doctype html>
 <html lang="zh-Hant">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <link rel="icon" type="image/x-icon" href="{{ url_for('static', filename='logo.ico') }}">
-  <title>{{ labels[0].name if labels|length == 1 else '品項標籤' }} QR Code · 製造報工</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='production-scan.css') }}">
+  <title>{{ labels[0].name if labels|length == 1 else '品項標籤(Nhãn mặt hàng)' }} QR Code · 製造報工(Báo công sản xuất)</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='production-scan.css', v='vi-1') }}">
   <script defer src="{{ url_for('static', filename='app.js') }}"></script>
 </head>
 <body class="production-print">
   <main>
-    <nav class="production-print-tools" aria-label="列印操作">
-      <a href="{{ url_for('.qrs') }}">返回品項清單</a>
-      <button type="button" data-print>列印 {{ labels|length }} 張標籤</button>
+    <nav class="production-print-tools" aria-label="列印操作(Thao tác in)">
+      <a href="{{ url_for('.qrs') }}">{{ bi('返回品項清單', 'Quay lại danh sách mặt hàng') }}</a>
+      <button type="button" data-print>{{ bi('列印 ' ~ labels|length ~ ' 張標籤', 'In ' ~ labels|length ~ ' nhãn') }}</button>
     </nav>
-    <p class="production-print-help">每張 5 × 5 公分。請選 A4 直式、實際大小（100%），並關閉頁首與頁尾。</p>
+    <p class="production-print-help">{{ bi('每張 5 × 5 公分。請選 A4 直式、實際大小（100%），並關閉頁首與頁尾。',
+      'Mỗi nhãn có kích thước 5 × 5 cm. Chọn khổ A4 dọc, kích thước thực (100%) và tắt đầu trang, chân trang.') }}</p>
     {% for group in labels|batch(20) %}
-    <section class="production-print-sheet" aria-label="第 {{ loop.index }} 頁">
+    <section class="production-print-sheet" aria-label="第 {{ loop.index }} 頁(Trang {{ loop.index }})">
       {% for label in group %}
       <article class="production-print-label{% if label.name|length > 80 %} label-dense{% elif label.name|length > 32 %} label-medium{% endif %}">
-        <img width="256" height="256" src="data:image/png;base64,{{ label.qr_png }}" alt="{{ label.name }} QR Code">
+        <img width="256" height="256" src="data:image/png;base64,{{ label.qr_png }}" alt="{{ label.name }} QR Code(Mã QR của {{ label.name }})">
         <a href="{{ label.address }}">{{ label.name }}</a>
       </article>
       {% endfor %}

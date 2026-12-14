@@ -1,35 +1,37 @@
 {% extends 'production/base.html' %}
 {% from '_ui.html' import csrf, icon %}
-{% set title = '品項與 QR Code' %}
+{% from 'production/_bilingual.html' import bi %}
+{% set title = '品項與 QR Code(Mặt hàng và mã QR)' %}
 {% block content %}
-  <div class="page-heading"><h1>品項與 QR Code</h1></div>
+  <div class="page-heading"><h1>{{ bi('品項與 QR Code', 'Mặt hàng và mã QR') }}</h1></div>
   <section class="panel production-qr-panel">
-    <h2>新增品項</h2>
+    <h2>{{ bi('新增品項', 'Thêm mặt hàng') }}</h2>
     <form method="post" class="production-qr-create">
       {{ csrf() }}
-      <label for="job-name">品項名稱</label>
+      <label for="job-name">{{ bi('品項名稱', 'Tên mặt hàng') }}</label>
       <div><input id="job-name" name="name" maxlength="{{ name_limit }}" required>
-      <button class="button button-primary" type="submit">{{ icon('plus') }}新增品項</button></div>
+      <button class="button button-primary" type="submit">{{ icon('plus') }}{{ bi('新增品項', 'Thêm mặt hàng') }}</button></div>
     </form>
   </section>
   <section class="panel production-qr-panel">
-    <h2>品項清單與列印</h2>
+    <h2>{{ bi('品項清單與列印', 'Danh sách mặt hàng và in nhãn') }}</h2>
     {% if jobs %}
-    <p>點選名稱可直接開啟報工。勾選要合印的標籤，每張 5 × 5 公分，A4 每頁最多 20 張。</p>
+    <p>{{ bi('點選名稱可直接開啟報工。勾選要合印的標籤，每張 5 × 5 公分，A4 每頁最多 20 張。',
+             'Nhấn vào tên mặt hàng để báo công. Chọn các nhãn muốn in cùng nhau. Mỗi nhãn có kích thước 5 × 5 cm, tối đa 20 nhãn trên mỗi trang A4.') }}</p>
     <form method="get" action="{{ url_for('.print_selection') }}">
       <ul class="production-qr-list">
         {% for job in jobs %}
           <li>
-            <input type="checkbox" name="label" value="{{ job.id }}" aria-label="勾選 {{ job.name }}">
+            <input type="checkbox" name="label" value="{{ job.id }}" aria-label="勾選 {{ job.name }}(Chọn {{ job.name }})">
             <a class="production-job-link" href="{{ url_for('.job', token=job.token) }}">{{ job.name }}</a>
-            <a class="button button-secondary" aria-label="單印 {{ job.name }} 的 QR Code" href="{{ url_for('.print_qr', job_id=job.id) }}">{{ icon('print') }}單印</a>
+            <a class="button button-secondary" aria-label="單印 {{ job.name }} 的 QR Code(In riêng mã QR của {{ job.name }})" href="{{ url_for('.print_qr', job_id=job.id) }}">{{ icon('print') }}{{ bi('單印', 'In riêng') }}</a>
           </li>
         {% endfor %}
       </ul>
-      <button class="button button-primary" type="submit">{{ icon('print') }}列印勾選的標籤</button>
+      <button class="button button-primary" type="submit">{{ icon('print') }}{{ bi('列印勾選的標籤', 'In nhãn đã chọn') }}</button>
     </form>
     {% else %}
-    <p>尚無品項。輸入品項名稱即可建立第一張品項標籤。</p>
+    <p>{{ bi('尚無品項。輸入品項名稱即可建立第一張品項標籤。', 'Chưa có mặt hàng nào. Nhập tên mặt hàng để tạo nhãn đầu tiên.') }}</p>
     {% endif %}
   </section>
 {% endblock %}

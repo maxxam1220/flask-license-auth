@@ -1,6 +1,7 @@
 {% extends 'production/base.html' %}
 {% from '_ui.html' import csrf %}
-{% set title = '編輯報工' %}
+{% from 'production/_bilingual.html' import bi %}
+{% set title = '編輯報工(Chỉnh sửa báo công)' %}
 {% macro stamp(name, label, value) %}
   <label>{{ label }}
     <input type="datetime-local" name="{{ name }}" step="1" required
@@ -14,26 +15,26 @@
   </label>
 {% endmacro %}
 {% block content %}
-<div class="page-heading"><div><h1>編輯報工</h1><p>{{ run.user.display_name }} · #{{ run.id }} · {{ '已下工' if run.ended_at else '進行中' }}</p></div></div>
+<div class="page-heading"><div><h1>{{ bi('編輯報工', 'Chỉnh sửa báo công') }}</h1><p>{{ run.user.display_name }} · #{{ run.id }} · {{ bi('已下工', 'Đã kết thúc') if run.ended_at else bi('進行中', 'Đang thực hiện') }}</p></div></div>
 <section class="panel">
-  <p>原上工日 {{ local_datetime(run.started_at).date() }}</p>
-  {% if error %}<p class="flash flash-error" role="alert">{{ error }}</p>{% endif %}
+  <p>{{ bi('原上工日', 'Ngày bắt đầu đã ghi nhận') }} {{ local_datetime(run.started_at).date() }}</p>
+  {% if error %}<p class="flash flash-error" role="alert">{{ t(error) }}</p>{% endif %}
   <form method="post" class="production-entry-form">
     {{ csrf() }}<input type="hidden" name="revision" value="{{ revision }}">
-    <label>品項<select name="job_id" required>
+    <label>{{ bi('品項', 'Mặt hàng') }}<select name="job_id" required>
       {% for job in jobs %}<option value="{{ job.id }}"{% if job.id|string == request.form.get('job_id', run.job_id|string) %} selected{% endif %}>{{ job.name }}</option>{% endfor %}
     </select></label>
-    {{ amount('planned_quantity', '生產數量', run.planned_quantity, '0.001') }}
-    <label>投入人數<input type="number" inputmode="numeric" name="workers" min="1" max="2147483647" step="1" required value="{{ request.form.get('workers', run.workers) }}"></label>
-    {{ stamp('started_at', '上工時間', run.started_at) }}
+    {{ amount('planned_quantity', bi('生產數量', 'Số lượng sản xuất'), run.planned_quantity, '0.001') }}
+    <label>{{ bi('投入人數', 'Số người tham gia') }}<input type="number" inputmode="numeric" name="workers" min="1" max="2147483647" step="1" required value="{{ request.form.get('workers', run.workers) }}"></label>
+    {{ stamp('started_at', bi('上工時間', 'Giờ bắt đầu'), run.started_at) }}
     {% if run.ended_at %}
-      {{ stamp('ended_at', '下工時間', run.ended_at) }}
-      {{ amount('actual_quantity', '實際投入量', run.actual_quantity, '0') }}
-      {{ amount('defect_quantity', '不良數量', run.defect_quantity, '0') }}
+      {{ stamp('ended_at', bi('下工時間', 'Giờ kết thúc'), run.ended_at) }}
+      {{ amount('actual_quantity', bi('實際投入量', 'Số lượng đầu vào thực tế'), run.actual_quantity, '0') }}
+      {{ amount('defect_quantity', bi('不良數量', 'Số lượng lỗi'), run.defect_quantity, '0') }}
     {% endif %}
     <div class="production-form-actions">
-      <button type="submit" class="button button-primary">儲存變更</button>
-      <a class="button button-secondary" href="{{ history_url }}">取消</a>
+      <button type="submit" class="button button-primary">{{ bi('儲存變更', 'Lưu thay đổi') }}</button>
+      <a class="button button-secondary" href="{{ history_url }}">{{ bi('取消', 'Hủy') }}</a>
     </div>
   </form>
 </section>

@@ -34,7 +34,8 @@ def register_qrs(bp):
         if request.method == "POST":
             name = request.form.get("name", "").strip()
             if not name or not name.isprintable() or len(name) > name_limit:
-                flash(f"請輸入 1 至 {name_limit} 字的單行品項名稱。", "error")
+                flash(f"請輸入 1 至 {name_limit} 字的單行品項名稱。"
+                      f"(Nhập tên mặt hàng trên một dòng, từ 1 đến {name_limit} ký tự.)", "error")
             else:
                 user = current_app.extensions["production_lock_user"]()
                 item = ProductionJob(name=name, created_by_id=user.id)
