@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from html import unescape
 from io import BytesIO
@@ -77,21 +77,25 @@ def test_manager_summary_matches_detail_across_midnight(application, records):
     with rendered_contexts(application) as rendered:
         result = client.get("/production/analytics", query_string={**DAY, "job_id": records["job"].id})
         assert result.status_code == 200
-        summary, = rendered[-1][1]["report"]
-        assert (summary.runs, summary.finished, summary.workers) == (3, 2, 6)
-        assert (summary.planned, summary.actual, summary.defects) == (Decimal("16.5"), Decimal("10"), Decimal(".5"))
+        context = rendered[-1][1]
+        assert (context["runs"], context["finished"]) == (3, 2)
+        assert [run.id for run in context["report"]] == [records[k].id for k in ("midnight", "ongoing", "overnight")]
+        assert [context["work_duration"](run) for run in context["report"]] == ["0:50:00", "—", "0:30:00"]
 
         html = result.get_data(as_text=True)
         assert "共 3 筆 · 已完工 2 筆 · 進行中 1 筆" in html
-        assert '<th scope="col">已完工</th>' in html and '<td data-label="已完工">2</td>' in html
+        assert '<th scope="col">已完工</th>' in html and '<th scope="col">工時</th>' in html
         assert all(note not in html for note in (
             "依上工日期彙總", "Excel 沿用本次查詢", "投入人次與生產數量包含", "查詢全體人員的報工紀錄"))
-        assert "5.00%" in html
-        link = unescape(re.search(r'href="([^"]+)">查看明細</a>', html).group(1))
-        assert client.get(link).status_code == 200
-        page = rendered[-1][1]["page"]
-        assert {row.id for row in page.items} == {records[k].id for k in ("midnight", "overnight", "ongoing")}
-        assert "2026-12-11 00:15:00" in client.get(link).get_data(as_text=True)
+        assert "2.94%" in html and "16.67%" in html
+        links = [unescape(link) for link in re.findall(r'href="([^"]*/production/history\?[^"]+)"', html)
+                 if "run_id=" in link]
+        assert len(links) == 3
+        for link, key in zip(links, ("midnight", "ongoing", "overnight")):
+            details = client.get(link)
+            assert details.status_code == 200
+            assert [row.id for row in rendered[-1][1]["page"].items] == [records[key].id]
+        assert "2026-12-11 00:15:00" in details.get_data(as_text=True)
 
     zero = client.get("/production/analytics", query_string={**DAY, "job_id": records["other"].id})
     assert zero.status_code == 200 and 'data-label="不良率">—</td>' in zero.get_data(as_text=True)
@@ -106,6 +110,7 @@ def test_invalid_report_filters(application, actors_only):
                     {"date_to": "9999-12-31"}, {"job_id": "abc"}, {"job_id": "999999999999999999999"}):
         for path in ("history", "analytics", "analytics/export.xlsx"):
             assert client.get(f"/production/{path}", query_string=filters).status_code == 400
+    assert client.get("/production/history?run_id=invalid").status_code == 400
 
 
 def export_link(response):
@@ -145,12 +150,14 @@ def test_xlsx_matches_filters_and_screen_upper_bound_and_applies_corrections(app
     try:
         assert workbook.sheetnames == ["品項統計", "查詢條件"]
         stats = workbook["品項統計"]
-        header, row = list(stats.rows)
-        assert [cell.value for cell in header] == ["品項", "已完工", "進行中", "投入人次", "生產數量", "實際投入量", "不良數量", "不良率"]
-        assert [cell.value for cell in row[:-1]] == ["=1+1", 1, 1, 4, 13.845, 8.125, .25]
-        assert row[0].data_type == "s" and all(cell.data_type == "n" for cell in row[1:])
-        assert row[-1].value == pytest.approx(.25 / 8.125) and row[-1].number_format == "0.00%"
-        assert stats.auto_filter.ref == "A1:H2" and stats.freeze_panes == "B2"
+        header, row, ongoing = list(stats.rows)
+        assert tuple(cell.value for cell in header) == DAILY_HEADERS
+        assert [cell.value for cell in row[:-2]] == [datetime(2026, 12, 10), "=1+1", 1, 0, 3, 12.345, 8.125, .25]
+        assert row[0].is_date and row[1].data_type == "s" and all(cell.data_type == "n" for cell in row[2:9])
+        assert row[8].value == pytest.approx(.25 / 8.125) and row[8].number_format == "0.00%"
+        assert row[9].number_format == "[h]:mm:ss" and row[9].value == timedelta(minutes=50)
+        assert [cell.value for cell in ongoing] == [datetime(2026, 12, 10), "=1+1", 0, 1, 1, 1.5, None, None, None, None]
+        assert stats.auto_filter.ref == "A1:J3" and stats.freeze_panes == "C2"
         meta = {name.value: value for name, value in workbook["查詢條件"].rows}
         for label in ("上工日期起", "上工日期迄"):
             assert meta[label].value == datetime(2026, 12, 10) and meta[label].is_date
@@ -191,7 +198,7 @@ def test_xlsx_access_control_empty_cutoff_and_zero_output(application, records):
     output = read_export(client.get(path, query_string=empty_day))
     try:
         _, row = list(output["品項統計"].rows)
-        assert [cell.value for cell in row[1:]] == [1, 0, 1, 1, 0, 0, None]
+        assert [cell.value for cell in row[2:]] == [1, 0, 1, 1, 0, 0, None, timedelta(hours=1)]
         assert {label: value for label, value in output["查詢條件"].values}["品項"] == "全部品項"
     finally:
         output.close()
@@ -212,11 +219,11 @@ def test_soft_deleted_runs_do_not_appear_in_history_personal_job_choices_or_anal
     with rendered_contexts(application) as rendered:
         assert client.get("/production/analytics", query_string={**DAY, "job_id": records["job"].id}).status_code == 200
         row, = rendered[-1][1]["report"]
-        assert row.runs == row.finished == 1 and row.actual == Decimal("1.5")
+        assert row.id == records["overnight"].id and row.actual_quantity == Decimal("1.5")
         assert rendered[-1][1]["through_id"] == records["overnight"].id
 
 
-def test_postgres_streams_grouped_numeric_values_into_excel(postgres_app):
+def test_postgres_streams_individual_numeric_values_into_excel(postgres_app):
     with postgres_app.app_context():
         people = make_test_users()
         db.session.flush()
@@ -233,9 +240,9 @@ def test_postgres_streams_grouped_numeric_values_into_excel(postgres_app):
     report = read_export(client.get("/production/analytics/export.xlsx", query_string=DAY))
     try:
         _, row = list(report["品項統計"].rows)
-        assert [cell.value for cell in row] == ["#N/A", 1, 0, 3, .125, .1, .025, .25]
-        assert row[0].data_type == "s"
-        assert row[-1].number_format == "0.00%"
+        assert [cell.value for cell in row] == [datetime(2026, 12, 10), "#N/A", 1, 0, 3, .125, .1, .025, .25, timedelta(minutes=20)]
+        assert row[1].data_type == "s"
+        assert row[-2].number_format == "0.00%" and row[-1].number_format == "[h]:mm:ss"
     finally:
         report.close()
 
@@ -251,13 +258,17 @@ def test_daily_item_summary_tracks_current_runs_by_local_start_day(request, app_
         rows["job"].name, rows["other"].name = "A 品項", "B 品項"
         rows["overnight"].finished_recorded_at = datetime(2026, 12, 12, 3)
         db.session.commit()
-        assert DAILY_HEADERS == ("日期", "品項", "已完工", "進行中", "投入人次", "生產數量", "實際投入量", "不良數量", "不良率")
+        assert DAILY_HEADERS == ("日期", "品項", "已完工", "進行中", "投入人次", "生產數量", "實際投入量", "不良數量", "不良率", "工時")
         day9, day10, day11 = (date(2026, 12, n) for n in (9, 10, 11))
         expected = [
-            (day9, "B 品項", 1, 0, 1, 500, 500, 10, Decimal(".02")),
-            (day10, "A 品項", 2, 1, 6, Decimal("16.5"), 10, Decimal(".5"), Decimal(".05")),
-            (day10, "B 品項", 1, 0, 1, 1, 0, 0, None),
-            (day11, "B 品項", 0, 1, 1, 200, None, None, None),
+            (day9, "B 品項", 1, 0, 1, 500, 500, 10, Decimal(".02"), 2 / 24),
+            (day10, "A 品項", 1, 0, 3, Decimal("12.345"), Decimal("8.5"), Decimal(".25"),
+             Decimal(".25") / Decimal("8.5"), 50 / 1440),
+            (day10, "B 品項", 1, 0, 1, 1, 0, 0, None, 30 / 1440),
+            (day10, "A 品項", 0, 1, 1, Decimal("1.5"), None, None, None, None),
+            (day10, "A 品項", 1, 0, 2, Decimal("2.655"), Decimal("1.5"), Decimal(".25"),
+             Decimal(".25") / Decimal("1.5"), 30 / 1440),
+            (day11, "B 品項", 0, 1, 1, 200, None, None, None, None),
         ]
         assert daily_analytics_rows() == expected
 
@@ -268,8 +279,12 @@ def test_daily_item_summary_tracks_current_runs_by_local_start_day(request, app_
         rows["midnight"].deleted_at = datetime(2026, 12, 13, 2)
         rows["overnight"].actual_quantity = Decimal("2.5")
         db.session.commit()
-        expected[1] = (day10, "A 品項", 1, 0, 2, Decimal("2.655"), Decimal("2.5"), Decimal(".25"), Decimal(".1"))
-        expected.insert(0, (date(2025, 1, 1), "A 品項", 0, 1, 1, Decimal("3.125"), None, None, None))
+        expected = [
+            (date(2025, 1, 1), "A 品項", 0, 1, 1, Decimal("3.125"), None, None, None, None),
+            expected[0], expected[2],
+            (day10, "A 品項", 1, 0, 2, Decimal("2.655"), Decimal("2.5"), Decimal(".25"), Decimal(".1"), 30 / 1440),
+            expected[-1],
+        ]
         synced = daily_analytics_rows()
         assert synced == expected
 
@@ -278,7 +293,65 @@ def test_daily_item_summary_tracks_current_runs_by_local_start_day(request, app_
         login(client, "manager")
         with rendered_contexts(app) as rendered:
             assert client.get("/production/analytics", query_string=DAY).status_code == 200
-            ui = rendered[-1][1]["report"]
-        assert [row[1:] for row in synced if row[0] == day10] == [
-            (r.name, r.finished, r.runs - r.finished, r.workers, r.planned, r.actual, r.defects,
-             r.defects / r.actual if r.actual else None) for r in ui]
+            context = rendered[-1][1]
+            ui = context["report"]
+        assert [row[1:9] for row in synced if row[0] == day10] == [
+            (r.job.name, int(r.ended_at is not None), int(r.ended_at is None), r.workers, r.planned_quantity,
+             r.actual_quantity, r.defect_quantity, context["defect_rate"](r)) for r in ui]
+        assert [context["work_duration"](r) for r in ui] == ["0:30:00", "0:30:00"]
+
+
+def test_paged_runs_keep_duplicate_rows_total_counts_and_elapsed_work_time(application, actors_only):
+    employee = actors_only["inspector"]
+    job = ProductionJob(name="重複報工", created_by_id=employee.id)
+    db.session.add(job)
+    db.session.flush()
+    start = datetime(2026, 12, 10)
+    runs = [ProductionRun(job=job, user=employee, started_at=start, ended_at=start + timedelta(hours=2),
+                          workers=5, planned_quantity=10, actual_quantity=8, defect_quantity=2) for _ in range(50)]
+    pending = ProductionRun(job=job, user=employee, started_at=start, workers=5, planned_quantity=10)
+    long_run = ProductionRun(job=job, user=employee, started_at=start, ended_at=start + timedelta(hours=28, milliseconds=500),
+                             workers=3, planned_quantity=1, actual_quantity=0, defect_quantity=0)
+    db.session.add_all([*runs, pending, long_run])
+    db.session.commit()
+    synced = daily_analytics_rows()
+    assert len(synced) == 52
+    assert synced[:50] == [(date(2026, 12, 10), job.name, 1, 0, 5, 10, 8, 2, Decimal(".25"), 2 / 24)] * 50
+    assert synced[50][-1] is None and synced[51][-1] == (28 * 3600 + 1) / 86400
+
+    client = application.test_client()
+    login(client, "manager")
+    for number, expected in ((1, runs), (2, [pending, long_run])):
+        with rendered_contexts(application) as rendered:
+            assert client.get("/production/analytics", query_string={**DAY, "page": number}).status_code == 200
+            context = rendered[-1][1]
+            page = context["page"]
+            assert (page.page, page.pages, page.total, context["runs"], context["finished"]) == (number, 2, 52, 52, 51)
+            assert [r.id for r in page.items] == [r.id for r in expected]
+            assert context["work_duration"](long_run) == "28:00:01"
+            assert context["work_duration"](runs[0]) == "2:00:00"
+    export = read_export(client.get("/production/analytics/export.xlsx", query_string=DAY))
+    try:
+        stats = list(export["品項統計"].values)
+        assert len(stats) == 53 and stats[1:51] == [stats[1]] * 50
+        assert [r[-1] for r in (stats[1], stats[51], stats[52])] == [
+            timedelta(hours=2), None, timedelta(hours=28, seconds=1)]
+    finally:
+        export.close()
+
+
+def test_history_run_id_obeys_ownership_date_and_cutoff(application, records):
+    client = application.test_client()
+    login(client)
+    peer_id = records["overnight"].id
+    own_id = records["midnight"].id
+    for selection in ({"run_id": peer_id}, {"run_id": own_id, "through_id": 0},
+                      {"run_id": own_id, "date_from": "2026-12-11", "date_to": "2026-12-11"}):
+        with rendered_contexts(application) as rendered:
+            response = client.get("/production/history", query_string={**DAY, **selection})
+            assert response.status_code == 200 and not rendered[-1][1]["page"].items
+    records["midnight"].deleted_at = datetime(2026, 12, 12)
+    db.session.commit()
+    with rendered_contexts(application) as rendered:
+        assert client.get("/production/history", query_string={**DAY, "run_id": own_id}).status_code == 200
+        assert not rendered[-1][1]["page"].items

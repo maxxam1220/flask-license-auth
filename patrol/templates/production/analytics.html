@@ -1,23 +1,28 @@
 {% extends 'production/history.html' %}
 {% block report_intro %}{% endblock %}
 {% block report_results %}
-<section class="panel spaced" aria-labelledby="report-title">
+<section id="report-results" class="panel spaced" aria-labelledby="report-title">
   <div class="section-heading"><h2 id="report-title">品項統計</h2>
     <span class="count-label">共 {{ runs }} 筆 · 已完工 {{ finished }} 筆 · 進行中 {{ runs - finished }} 筆</span></div>
   <p><a class="button button-secondary" href="{{ url_for('production.export_analytics', **filters) }}">匯出 Excel</a></p>
   {% if report %}
-  <div class="table-scroll production-report-table"><table aria-labelledby="report-title">
+  <div class="table-scroll production-report-table production-run-table"><table aria-labelledby="report-title">
     <thead><tr><th scope="col">品項</th><th scope="col">已完工</th><th scope="col">進行中</th><th scope="col">投入人次</th>
-      <th scope="col">生產數量</th><th scope="col">實際投入量</th><th scope="col">不良數量</th><th scope="col">不良率</th><th scope="col">明細</th></tr></thead>
-    <tbody>{% for row in report %}
-      <tr><td data-label="品項"><strong>{{ row.name }}</strong></td>
-        <td data-label="已完工">{{ row.finished }}</td><td data-label="進行中">{{ row.runs - row.finished }}</td>
-        <td data-label="投入人次">{{ row.workers }}</td><td data-label="生產數量">{{ row.planned|production_quantity }}</td>
-        <td data-label="實際投入量">{{ row.actual|production_quantity }}</td><td data-label="不良數量">{{ row.defects|production_quantity }}</td>
-        <td data-label="不良率">{{ '{:.2%}'.format(row.defects / row.actual) if row.actual else '—' }}</td>
-        <td data-label="明細"><a class="text-link" aria-label="查看{{ row.name }}報工明細" href="{{ url_for('production.history', job_id=row.id, date_from=filters.date_from, date_to=filters.date_to, through_id=through_id) }}">查看明細</a></td></tr>
+      <th scope="col">生產數量</th><th scope="col">實際投入量</th><th scope="col">不良數量</th><th scope="col">不良率</th>
+      <th scope="col">工時</th><th scope="col">明細</th></tr></thead>
+    <tbody>{% for run in report %}
+      {% set rate = defect_rate(run) %}
+      <tr><td data-label="品項"><div><strong>{{ run.job.name }}</strong>
+          <small class="cell-hint"><time datetime="{{ run.started_at.isoformat() }}Z">{{ run.started_at|localtime }}</time> 上工</small></div></td>
+        <td data-label="已完工">{{ 1 if run.ended_at else 0 }}</td><td data-label="進行中">{{ 0 if run.ended_at else 1 }}</td>
+        <td data-label="投入人次">{{ run.workers }}</td><td data-label="生產數量">{{ run.planned_quantity|production_quantity }}</td>
+        <td data-label="實際投入量">{{ run.actual_quantity|production_quantity }}</td><td data-label="不良數量">{{ run.defect_quantity|production_quantity }}</td>
+        <td data-label="不良率">{{ '{:.2%}'.format(rate) if rate is not none else '—' }}</td>
+        <td data-label="工時">{{ work_duration(run) }}</td>
+        <td data-label="明細"><a class="text-link" aria-label="查看{{ run.job.name }}報工 #{{ run.id }} 明細" href="{{ url_for('production.history', run_id=run.id, job_id=run.job_id, date_from=filters.date_from, date_to=filters.date_to, through_id=through_id) }}">查看明細</a></td></tr>
     {% endfor %}</tbody>
   </table></div>
+  {% if page.pages > 1 %}{{ report_pager('分析報表分頁', 'production.analytics', filters, page, 'report-results') }}{% endif %}
   {% else %}<p>這段期間沒有符合條件的報工紀錄。</p>{% endif %}
 </section>
 {% endblock %}

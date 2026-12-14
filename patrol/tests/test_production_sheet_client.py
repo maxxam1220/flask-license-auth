@@ -2,6 +2,8 @@
 from copy import deepcopy
 from datetime import date
 from decimal import Decimal
+import hashlib
+import json
 from unittest.mock import Mock
 
 import pytest
@@ -13,9 +15,10 @@ import production_sheet_client as sheets
 
 
 DAY = date(2026, 12, 14)
-FIRST = (DAY, '=A1&" text"', 1, 0, 3, Decimal("11.125"), Decimal("10.5"), Decimal("0.75"), Decimal(1)/14)
-SECOND = (DAY, "香蕉", 0, 1, 2, 12, None, None, None)
-THIRD = (DAY, "青蔥", 2, 0, 5, 20, 20, 0, 0)
+FIRST = (DAY, '=A1&" text"', 1, 0, 3, Decimal("11.125"), Decimal("10.5"), Decimal("0.75"),
+         Decimal(1)/14, Decimal(90001)/86400)
+SECOND = (DAY, "香蕉", 0, 1, 2, 12, None, None, None, None)
+THIRD = (DAY, "青蔥", 1, 0, 5, 20, 20, 0, 0, 0)
 
 
 def value(v):
@@ -26,7 +29,7 @@ class GridSession:
     def __init__(self):
         self.grid = [[value(title) for title in sheets.DAILY_HEADERS] + [value("公司備註")]]
         self.sheet = {"properties": {"sheetId": 0, "title": "改過的名稱", "sheetType": "GRID",
-                     "gridProperties": {"rowCount": 1, "columnCount": 10}}, "developerMetadata": []}
+                     "gridProperties": {"rowCount": 1, "columnCount": 11}}, "developerMetadata": []}
         self.batches = []
         self.fail_after_write = False
 
@@ -37,7 +40,7 @@ class GridSession:
         pass
 
     def append(self, n):
-        self.grid.extend([[{} for _ in range(10)] for _ in range(n)])
+        self.grid.extend([[{} for _ in self.grid[0]] for _ in range(n)])
         self.sheet["properties"]["gridProperties"]["rowCount"] += n
 
     def request(self, method, url, **kwargs):
@@ -50,9 +53,12 @@ class GridSession:
         elif url.endswith(":getByDataFilter"):
             area, = kwargs["json"]["dataFilters"]
             area = area["gridRange"]
-            assert (area["sheetId"], area["startColumnIndex"], area["endColumnIndex"]) == (0, 0, 9)
-            data = {"sheets": [{"properties": {"sheetId": 0}, "data": [{"rowData":
-                    [{"values": deepcopy(row[:9])} for row in self.grid[:area["endRowIndex"]]]}]}]}
+            first, last = area["startColumnIndex"], area["endColumnIndex"]
+            assert area["sheetId"] == 0 and 0 <= first < last <= min(10, len(self.grid[0]))
+            rows = [[{key: deepcopy(v) for key, v in cell.items() if key in fields}
+                     for cell in row[first:last]] for row in self.grid[:area["endRowIndex"]]]
+            data = {"sheets": [{"properties": {"sheetId": 0}, "data": [{"startColumn": first, "rowData":
+                    [{"values": row} for row in rows]}]}]}
         else:
             assert url.endswith(":batchUpdate") and method == "POST"
             changes = kwargs["json"]["requests"]
@@ -60,21 +66,34 @@ class GridSession:
             for change in changes:
                 op, payload = next(iter(change.items()))
                 if op == "appendDimension":
-                    assert payload["sheetId"] == 0 and payload["dimension"] == "ROWS"
-                    self.append(payload["length"])
+                    assert payload["sheetId"] == 0
+                    if payload["dimension"] == "ROWS":
+                        self.append(payload["length"])
+                    else:
+                        assert payload["dimension"] == "COLUMNS" and payload["length"] == 1
+                        for row in self.grid:
+                            row.append({})
+                        self.sheet["properties"]["gridProperties"]["columnCount"] += 1
+                elif op == "copyPaste":
+                    assert payload["pasteType"] == "PASTE_FORMAT"
+                    for key, col in [("source", 8), ("destination", 9)]:
+                        assert payload[key] == {"sheetId": 0, "startRowIndex": 0, "endRowIndex": 1,
+                                                "startColumnIndex": col, "endColumnIndex": col + 1}
+                    if "userEnteredFormat" in self.grid[0][8]:
+                        self.grid[0][9]["userEnteredFormat"] = deepcopy(self.grid[0][8]["userEnteredFormat"])
                 elif op == "updateCells":
                     assert payload["fields"] == "userEnteredValue"
                     start = payload["start"]
-                    assert start["sheetId"] == 0 and start["rowIndex"] >= 1
+                    assert start["sheetId"] == 0 and (start["rowIndex"] >= 1 or start["columnIndex"] == 9)
                     for r, row in enumerate(payload["rows"], start["rowIndex"]):
                         for c, entry in enumerate(row["values"], start["columnIndex"]):
-                            assert c < 9
+                            assert c < 10
                             self.grid[r][c].pop("userEnteredValue", None)
                             self.grid[r][c].update(entry)
                 elif op == "repeatCell":
                     assert payload["fields"] == "userEnteredFormat.numberFormat"
                     area = payload["range"]
-                    assert area["sheetId"] == 0 and area["endColumnIndex"] <= 9
+                    assert area["sheetId"] == 0 and area["endColumnIndex"] <= 10
                     for r in range(area["startRowIndex"], area["endRowIndex"]):
                         for c in range(area["startColumnIndex"], area["endColumnIndex"]):
                             self.grid[r][c].setdefault("userEnteredFormat", {}).update(payload["cell"]["userEnteredFormat"])
@@ -113,6 +132,9 @@ def test_header_grid_grows_one_atomic_batch_with_native_values_and_no_replay(tar
     assert api.grid[1][5]["userEnteredValue"] == {"numberValue": 11.125}
     assert api.grid[1][8]["userEnteredFormat"]["numberFormat"]["pattern"] == "0.00%"
     assert "userEnteredValue" not in api.grid[2][8]
+    assert round(api.grid[1][9]["userEnteredValue"]["numberValue"] * 86400) == 90001
+    assert api.grid[1][9]["userEnteredFormat"]["numberFormat"] == {"type": "TIME", "pattern": "[h]:mm:ss"}
+    assert "userEnteredValue" not in api.grid[2][9]
     stamp = sheets.checkpoint_for_rows([FIRST, SECOND])
     assert api.sheet["developerMetadata"][0]["metadataValue"] == stamp
     assert not client.sync([FIRST, SECOND]) and len(api.batches) == 1
@@ -124,16 +146,16 @@ def test_user_sort_edits_only_one_cell_preserves_formats_and_trims_old_tail(targ
     api.grid[1], api.grid[3] = api.grid[3], api.grid[1]
     assert not client.sync([FIRST, SECOND, THIRD])
     api.grid[3][5]["userEnteredFormat"]["backgroundColor"] = {"red": .7}
-    api.grid[3][9] = value("人工備註")
+    api.grid[3][10] = value("人工備註")
     changed = (*FIRST[:5], Decimal("15.375"), *FIRST[6:])
-    assert client.sync([changed, SECOND, THIRD])
+    assert client.sync([THIRD, SECOND, changed])
     updates = [op["updateCells"] for op in api.batches[-1] if "updateCells" in op]
     assert len(updates) == 1 and updates[0]["start"] == {"sheetId": 0, "rowIndex": 3, "columnIndex": 5}
     assert updates[0]["rows"] == [{"values": [value(15.375)]}]
     assert client.sync([SECOND, THIRD])
-    assert all("userEnteredValue" not in c for c in api.grid[3][:9])
+    assert all("userEnteredValue" not in c for c in api.grid[3][:10])
     assert api.grid[3][5]["userEnteredFormat"]["backgroundColor"] == {"red": .7}
-    assert api.grid[3][9] == value("人工備註") and not client.sync([THIRD, SECOND])
+    assert api.grid[3][10] == value("人工備註") and not client.sync([THIRD, SECOND])
     assert client.sync([]) and not client.sync([])
 
 
@@ -184,15 +206,86 @@ def test_commit_then_connection_loss_is_safe_to_retry(target):
     assert not client.sync([FIRST, SECOND]) and len(api.batches) == 1
 
 
+def legacy_grid(api, *, columns=11):
+    api.grid[0][9] = {}
+    api.grid[0] = api.grid[0][:columns]
+    api.sheet["properties"]["gridProperties"]["columnCount"] = columns
+    api.grid[0][8]["userEnteredFormat"] = {"backgroundColor": {"red": .3}}
+    api.append(7)
+    # Produce the exact document metadata representation accepted by the live
+    # nine-column publisher, independently of the client's new checkpoint helper.
+    original = [float((DAY-date(1899, 12, 30)).days), "青蔥", 2., 0., 10., 40., 40., 0., 0.]
+    api.grid[1][:9] = [value(item) for item in original]
+    blob = json.dumps(original, ensure_ascii=False, separators=(",", ":")).encode()
+    old_stamp = json.dumps({"rows": 1, "sha256": hashlib.sha256(blob).hexdigest()}, separators=(",", ":"))
+    api.sheet["developerMetadata"] = [{"metadataKey": sheets.METADATA_KEY, "metadataValue": old_stamp,
+        "metadataId": 20, "visibility": "DOCUMENT", "location": {"sheetId": 0, "locationType": "SHEET"}}]
+
+
+@pytest.mark.parametrize("columns", [9, 11])
+def test_migrate_verified_legacy_snapshot_and_keep_identical_records(target, columns):
+    client, api = target
+    legacy_grid(api, columns=columns)
+    if columns > 10:
+        api.grid[2][10] = value("另一欄公式與備註")
+        api.grid[3][9] = {"userEnteredFormat": {"backgroundColor": {"red": .3}}}
+    assert client.sync([THIRD, THIRD, SECOND])
+    assert len(api.batches) == 1
+    assert api.grid[0][9] == {**value("工時"), "userEnteredFormat": api.grid[0][8]["userEnteredFormat"]}
+    assert [c.get("userEnteredValue") for c in api.grid[1][:10]] == [c.get("userEnteredValue") for c in api.grid[2][:10]]
+    assert [row[1]["userEnteredValue"]["stringValue"] for row in api.grid[1:4]] == ["青蔥", "青蔥", "香蕉"]
+    assert all(api.grid[r][9]["userEnteredValue"] == {"numberValue": 0} for r in (1, 2))
+    assert all(api.grid[r][9]["userEnteredFormat"]["numberFormat"]["pattern"] == "[h]:mm:ss" for r in (1, 2, 3))
+    assert "userEnteredValue" not in api.grid[3][9]
+    assert api.sheet["developerMetadata"][0]["metadataValue"] == sheets.checkpoint_for_rows([THIRD, THIRD, SECOND])
+    if columns > 10:
+        assert api.grid[2][10] == value("另一欄公式與備註")
+        assert api.grid[3][9]["userEnteredFormat"]["backgroundColor"] == {"red": .3}
+    assert not client.sync([SECOND, THIRD, THIRD])
+    assert client.sync([THIRD, SECOND])
+    assert all("userEnteredValue" not in cell for cell in api.grid[3][:10])
+    assert not client.sync([THIRD, SECOND])
+
+
+@pytest.mark.parametrize("occupied", [value("手記"), {"userEnteredValue": {"formulaValue": "=0"}},
+        {"effectiveValue": {"numberValue": 0}}, {"note": "保留"}, {"dataValidation": {"strict": True}}])
+def test_legacy_upgrade_checks_every_j_row_even_far_below_snapshot(target, occupied):
+    client, api = target
+    legacy_grid(api)
+    api.grid[7][9] = deepcopy(occupied)
+    with pytest.raises(sheets.SheetSyncError, match="duration column"):
+        client.sync([FIRST, FIRST])
+    assert not api.batches and api.grid[0][9] == {} and api.grid[7][9] == occupied
+
+
+@pytest.mark.parametrize("issue", ["digest", "old_formula", "untrusted", "header", "merge"])
+def test_legacy_upgrade_requires_ownership_and_intact_old_grid(target, issue):
+    client, api = target
+    legacy_grid(api)
+    if issue == "digest":
+        api.grid[1][3] = value(1)
+    elif issue == "old_formula":
+        api.grid[1][2] = {"userEnteredValue": {"formulaValue": "=1+1"}}
+    elif issue == "untrusted":
+        api.sheet["developerMetadata"].clear()
+    elif issue == "header":
+        api.grid[0][9] = value("自訂標題")
+    else:
+        api.sheet["merges"] = [{"startColumnIndex": 9, "endColumnIndex": 11}]
+    with pytest.raises(sheets.SheetSyncError):
+        client.sync([THIRD, THIRD])
+    assert not api.batches
+
+
 def test_quantity_formats_follow_precision_except_for_user_custom_styles(target):
     client, api = target
-    original = (*FIRST[:5], 1000, Decimal("1100.125"), Decimal("5.375"), FIRST[8])
+    original = (*FIRST[:5], 1000, Decimal("1100.125"), Decimal("5.375"), *FIRST[8:])
     assert client.sync([original])
     assert [cell["userEnteredFormat"]["numberFormat"]["pattern"] for cell in api.grid[1][5:8]] == [
         "#,##0", "#,##0.0##", "#,##0.0##"]
     custom = {"type": "NUMBER", "pattern": "#,##0.000"}
     api.grid[1][7]["userEnteredFormat"]["numberFormat"] = deepcopy(custom)
-    changed = (*FIRST[:5], Decimal("12.125"), 1500, 0, FIRST[8])
+    changed = (*FIRST[:5], Decimal("12.125"), 1500, 0, *FIRST[8:])
     assert client.sync([changed])
     assert [cell["userEnteredFormat"]["numberFormat"]["pattern"] for cell in api.grid[1][5:8]] == [
         "#,##0.0##", "#,##0", "#,##0.000"]

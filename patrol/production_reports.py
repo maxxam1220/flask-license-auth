@@ -3,14 +3,14 @@ from datetime import date, datetime, time, timedelta, timezone
 from tempfile import SpooledTemporaryFile
 
 from flask import abort, g, render_template, request, send_file
-from sqlalchemy import Date, cast, func, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import joinedload
 
 from models import TAIPEI, db
 from production_models import ProductionJob, ProductionRun
 
 
-DAILY_HEADERS = ("日期", "品項", "已完工", "進行中", "投入人次", "生產數量", "實際投入量", "不良數量", "不良率")
+DAILY_HEADERS = ("日期", "品項", "已完工", "進行中", "投入人次", "生產數量", "實際投入量", "不良數量", "不良率", "工時")
 
 
 def can_manage_reports(user):
@@ -67,45 +67,44 @@ def _report_selection(*, show_choices=True):
     return filters, conditions, jobs
 
 
-def _analytics_query(conditions, *, day=None):
-    by_day = (day.label("work_day"),) if day is not None else ()
-    finished = ProductionRun.ended_at.is_not(None)
-    return (select(
-        *by_day, ProductionJob.id, ProductionJob.name,
-        func.count(ProductionRun.id).label("runs"),
-        func.count(ProductionRun.ended_at).label("finished"),
-        func.sum(ProductionRun.workers).label("workers"),
-        func.sum(ProductionRun.planned_quantity).label("planned"),
-        func.sum(ProductionRun.actual_quantity).filter(finished).label("actual"),
-        func.sum(ProductionRun.defect_quantity).filter(finished).label("defects"),
-    ).select_from(ProductionRun).join(ProductionJob, ProductionJob.id == ProductionRun.job_id)
-        .where(*conditions).group_by(*by_day, ProductionJob.id, ProductionJob.name)
-        .order_by(*by_day, ProductionJob.name, ProductionJob.id))
+def _analytics_query(conditions):
+    return (select(ProductionRun).options(joinedload(ProductionRun.job)).where(*conditions)
+            .order_by(ProductionRun.started_at, ProductionRun.id))
 
 
-def _sqlite_taipei_day(utc_timestamp):
-    instant = datetime.fromisoformat(utc_timestamp).replace(tzinfo=timezone.utc)
-    return instant.astimezone(TAIPEI).date().isoformat()
+def _work_seconds(run):
+    if run.ended_at is None:
+        return None
+    elapsed = run.ended_at - run.started_at
+    return elapsed.days * 86400 + elapsed.seconds + (elapsed.microseconds >= 500000)
 
 
-def _defect_rate(row):
-    return row.defects / row.actual if row.actual else None
+def work_duration(run):
+    seconds = _work_seconds(run)
+    if seconds is None:
+        return "—"
+    hours, remainder = divmod(seconds, 3600)
+    minutes, seconds = divmod(remainder, 60)
+    return f"{hours}:{minutes:02d}:{seconds:02d}"
+
+
+def defect_rate(run):
+    return run.defect_quantity / run.actual_quantity if run.actual_quantity else None
+
+
+def _analytics_row(run):
+    day = run.started_at.replace(tzinfo=timezone.utc).astimezone(TAIPEI).date()
+    finished = run.ended_at is not None
+    seconds = _work_seconds(run)
+    return (day, run.job.name, int(finished), int(not finished), run.workers, run.planned_quantity,
+            run.actual_quantity, run.defect_quantity, defect_rate(run), seconds / 86400 if finished else None)
 
 
 def daily_analytics_rows():
-    """Return all current, undeleted daily item totals for an authorized sync."""
-    connection = db.session.connection()
-    if connection.dialect.name == "sqlite":
-        # SQLite has no IANA timezone conversion. Use the same local calendar
-        # as the range filters, without rounding instants just before midnight.
-        connection.connection.driver_connection.create_function("production_taipei_day", 1, _sqlite_taipei_day)
-        day = func.production_taipei_day(ProductionRun.started_at, type_=Date)
-    else:
-        local_time = func.timezone(TAIPEI.key, func.timezone("UTC", ProductionRun.started_at))
-        day = cast(local_time, Date)
-    query = _analytics_query([ProductionRun.deleted_at.is_(None)], day=day)
-    return [(row.work_day, row.name, row.finished, row.runs - row.finished, row.workers,
-             row.planned, row.actual, row.defects, _defect_rate(row)) for row in db.session.execute(query)]
+    """Return one row per undeleted run, including runs with identical displayed values."""
+    query = _analytics_query([ProductionRun.deleted_at.is_(None)]).execution_options(yield_per=256)
+    with db.session.scalars(query) as runs:
+        return [_analytics_row(run) for run in runs]
 
 
 def _analytics_download(filters, jobs, rows):
@@ -134,19 +133,19 @@ def _analytics_download(filters, jobs, rows):
             return None
         return cell(stats, value, number_format="#,##0" if value == value.to_integral_value() else "#,##0.0##")
 
-    stats.freeze_panes = "B2"
-    for i, width in enumerate((40, 14, 14, 16, 20, 20, 20, 14), 1):
+    stats.freeze_panes = "C2"
+    for i, width in enumerate((14, 40, 14, 14, 16, 20, 20, 20, 14, 16), 1):
         stats.column_dimensions[get_column_letter(i)].width = width
-    stats.append([cell(stats, label, heading=True) for label in DAILY_HEADERS[1:]])
-    runs = finished = item_count = 0
-    for row in rows:
-        stats.append([cell(stats, row.name), row.finished, row.runs - row.finished, row.workers,
-                      quantity(row.planned), quantity(row.actual), quantity(row.defects),
-                      cell(stats, _defect_rate(row), number_format="0.00%")])
-        runs += row.runs
-        finished += row.finished
-        item_count += 1
-    stats.auto_filter.ref = f"A1:H{item_count + 1}"
+    stats.append([cell(stats, label, heading=True) for label in DAILY_HEADERS])
+    runs = finished = 0
+    for run in rows:
+        day, name, done, active, workers, planned, actual, defects, rate, duration = _analytics_row(run)
+        stats.append([cell(stats, day, number_format="yyyy-mm-dd"), cell(stats, name), done, active, workers,
+                      quantity(planned), quantity(actual), quantity(defects), cell(stats, rate, number_format="0.00%"),
+                      cell(stats, duration, number_format="[h]:mm:ss")])
+        runs += 1
+        finished += done
+    stats.auto_filter.ref = f"A1:J{runs + 1}"
 
     criteria.column_dimensions["A"].width = 22
     criteria.column_dimensions["B"].width = 86
@@ -160,7 +159,8 @@ def _analytics_download(filters, jobs, rows):
     criteria.append(["進行中筆數", runs - finished])
     criteria.append(["日期歸屬", "所有作業歸入上工日，包含跨日作業。"])
     criteria.append(["數量統計", "投入人次與生產數量包含進行中的作業。實際投入量與不良數量僅計入已完工作業。"])
-    criteria.append(["不良率", "各品項的不良總量除以實際投入總量。實際投入總量為零或尚未下工時留白。"])
+    criteria.append(["不良率", "每筆報工的不良數量除以實際投入量。實際投入量為零或尚未下工時留白。"])
+    criteria.append(["工時", "每筆報工從上工到實際下工的經過時間，以秒為單位四捨五入。進行中的紀錄留白。"])
     criteria.append(["資料範圍", "沿用查詢時的報工編號上限，採用匯出時最新更正資料，排除已刪除紀錄。"])
     criteria.append(["報工編號上限", filters["through_id"]])
 
@@ -184,6 +184,9 @@ def register_reports(bp):
     @bp.get("/history")
     def history():
         filters, conditions, jobs = _report_selection()
+        if "run_id" in request.args:
+            filters["run_id"] = _positive_id(request.args["run_id"])
+            conditions.append(ProductionRun.id == filters["run_id"])
         query = select(ProductionRun).where(*conditions).options(
             joinedload(ProductionRun.job), joinedload(ProductionRun.user)
         ).order_by(ProductionRun.started_at.desc(), ProductionRun.id.desc())
@@ -200,9 +203,12 @@ def register_reports(bp):
         filters, conditions, jobs = _report_selection(show_choices=not export)
         query = _analytics_query(conditions)
         if export:
-            with db.session.execute(query.execution_options(yield_per=256)) as rows:
+            with db.session.scalars(query.execution_options(yield_per=256)) as rows:
                 return _analytics_download(filters, jobs, rows)
-        report = db.session.execute(query).all()
+        runs, finished = db.session.execute(select(func.count(ProductionRun.id), func.count(ProductionRun.ended_at))
+                                            .where(*conditions)).one()
+        page = db.paginate(query, page=_positive_id(request.args.get("page", "1")), per_page=50, count=False)
+        page.total = runs
         return render_template("production/analytics.html", title="管理分析報表", jobs=jobs,
-                               filters=filters, report=report, through_id=filters["through_id"],
-                               runs=sum(row.runs for row in report), finished=sum(row.finished for row in report))
+                               filters=filters, report=page.items, page=page, through_id=filters["through_id"],
+                               runs=runs, finished=finished, work_duration=work_duration, defect_rate=defect_rate)

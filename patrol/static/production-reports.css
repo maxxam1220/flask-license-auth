@@ -7,6 +7,13 @@
 .production-report-table .cell-hint { display: block; }
 .production-report-table time { font-variant-numeric: tabular-nums; }
 .production-report-table td { overflow-wrap: anywhere; }
+.production-run-table td[data-label="工時"] { white-space: nowrap; font-variant-numeric: tabular-nums; }
+@media (min-width: 761px) {
+  .production-run-table :is(th, td) { padding-inline: .6rem; }
+  .production-run-table th, .production-run-table .text-link { white-space: nowrap; }
+  .production-run-table td:first-child { min-width: 11rem; }
+  .production-run-table td:not(:first-child) { font-variant-numeric: tabular-nums; overflow-wrap: normal; }
+}
 .production-record-actions { display: flex; flex-wrap: wrap; gap: .65rem; }
 @media (max-width: 760px) {
   .production-report-filter { grid-template-columns: repeat(2, minmax(0, 1fr)); }

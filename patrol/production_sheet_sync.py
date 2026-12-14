@@ -1,4 +1,4 @@
-"""Publish daily item totals after committed writes, off the request thread."""
+"""Publish one row per manufacturing run after commits, off the request thread."""
 import json
 import logging
 import os
@@ -34,7 +34,7 @@ def _publish(client):
                 return False
         rows = daily_analytics_rows()
         updated = client.sync(rows)
-    logger.info("Production Sheets %s, %d daily rows", "updated" if updated else "verified", len(rows))
+    logger.info("Production Sheets %s, %d runs", "updated" if updated else "verified", len(rows))
     return True
 
 
