@@ -2,14 +2,29 @@
 
 import base64
 import io
+import json
 
-from flask import abort, current_app, flash, redirect, render_template, request, url_for
+from flask import abort, current_app, flash, g, redirect, render_template, request, url_for
 import qrcode
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
-from models import db
+from models import AuditLog, db
 from production_models import ProductionJob
+from production_sheet_sync import notify_sheet_sync
+
+
+NAME_LIMIT = ProductionJob.name.type.length
+
+
+def name_error(name):
+    if not name or not name.isprintable() or len(name) > NAME_LIMIT:
+        return (f"請輸入 1 至 {NAME_LIMIT} 字的單行品項名稱。"
+                f"(Nhập tên mặt hàng trên một dòng, từ 1 đến {NAME_LIMIT} ký tự.)")
+
+
+def can_rename_job(user, job):
+    return user.role == "admin" or user.id == job.created_by_id
 
 
 def render_labels(items):
@@ -30,12 +45,10 @@ def render_labels(items):
 def register_qrs(bp):
     @bp.route("/qrs", methods=["GET", "POST"])
     def qrs():
-        name_limit = ProductionJob.name.type.length
         if request.method == "POST":
             name = request.form.get("name", "").strip()
-            if not name or not name.isprintable() or len(name) > name_limit:
-                flash(f"請輸入 1 至 {name_limit} 字的單行品項名稱。"
-                      f"(Nhập tên mặt hàng trên một dòng, từ 1 đến {name_limit} ký tự.)", "error")
+            if error := name_error(name):
+                flash(error, "error")
             else:
                 user = current_app.extensions["production_lock_user"]()
                 item = ProductionJob(name=name, created_by_id=user.id)
@@ -51,7 +64,51 @@ def register_qrs(bp):
                     flash("品項已建立，可列印 QR Code。", "success")
             return redirect(url_for(".qrs"), code=303)
         jobs = db.session.scalars(select(ProductionJob).order_by(ProductionJob.name, ProductionJob.id)).all()
-        return render_template("production/qrs.html", jobs=jobs, name_limit=name_limit)
+        return render_template("production/qrs.html", jobs=jobs, name_limit=NAME_LIMIT, can_rename_job=can_rename_job)
+
+    @bp.route("/qrs/<int:job_id>/edit", methods=["GET", "POST"])
+    def edit_job(job_id):
+        user = current_app.extensions["production_lock_user"]() if request.method == "POST" else g.user
+        job = db.get_or_404(ProductionJob, job_id)
+        if not can_rename_job(user, job):
+            abort(403, description="只有管理員或品項建立者可以修改名稱。")
+
+        def form(error=None):
+            return render_template("production/edit_job.html", job=job, name_limit=NAME_LIMIT,
+                                   error=error), 422 if error else 200
+
+        if request.method == "GET":
+            return form()
+        previous = request.form.get("original_name")
+        if previous != job.name:
+            abort(409, description="品項名稱已更新，請從品項清單重新開啟。")
+        name = request.form.get("name", "").strip()
+        if error := name_error(name):
+            return form(error)
+        if name == previous:
+            flash("品項名稱沒有變更。", "success")
+            return redirect(url_for(".qrs"), code=303)
+        try:
+            # Compare on the write as well, so two editors cannot silently overwrite one another.
+            changed = db.session.execute(update(ProductionJob).where(
+                ProductionJob.id == job_id, ProductionJob.name == previous
+            ).values(name=name))
+            if changed.rowcount != 1:
+                db.session.rollback()
+                abort(409, description="品項名稱已更新，請從品項清單重新開啟。")
+            db.session.add(AuditLog(actor_id=user.id, action="production_job_renamed", target=str(job_id),
+                                    detail=json.dumps({"before": {"name": previous}, "after": {"name": name}},
+                                                      ensure_ascii=False)))
+            db.session.commit()
+        except IntegrityError:
+            db.session.rollback()
+            if db.session.scalar(select(ProductionJob.id).where(ProductionJob.name == name,
+                                                                ProductionJob.id != job_id)) is None:
+                raise
+            return form("同名品項已存在，請使用其他名稱。")
+        notify_sheet_sync()
+        flash("品項名稱已更新，原 QR Code 可繼續使用。", "success")
+        return redirect(url_for(".qrs"), code=303)
 
     @bp.get("/qrs/print")
     @bp.get("/qrs/<int:job_id>/print")

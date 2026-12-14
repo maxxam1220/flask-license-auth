@@ -32,8 +32,10 @@
     </div>
   </div>
   <nav class="production-nav" aria-label="製造報工導覽(Điều hướng báo công sản xuất)">
+    {% set active_page = {'production.job': 'production.home', 'production.edit_job': 'production.qrs',
+                          'production.edit_run': 'production.history', 'production.delete_run': 'production.history'}.get(request.endpoint, request.endpoint) %}
     {% for endpoint, label, vi in [('production.home','報工首頁','Trang chủ báo công'), ('production.qrs','品項 QR Code','Mã QR mặt hàng'), ('production.history','查詢報工','Tra cứu báo công'), ('production.analytics','分析報表',none)] if endpoint != 'production.analytics' or is_patrol_admin %}
-    <a href="{{ url_for(endpoint) }}" {% if request.endpoint == endpoint or endpoint == 'production.home' and request.endpoint == 'production.job' or endpoint == 'production.history' and request.endpoint in ('production.edit_run', 'production.delete_run') %}aria-current="page"{% endif %}>{{ bi(label, vi) if vi else label }}</a>
+    <a href="{{ url_for(endpoint) }}" {% if active_page == endpoint %}aria-current="page"{% endif %}>{{ bi(label, vi) if vi else label }}</a>
     {% endfor %}
   </nav>
 </header>

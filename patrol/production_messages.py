@@ -20,6 +20,11 @@ _MESSAGES = {
     "同名品項已存在，可直接列印清單中的 QR Code。":
         "Tên mặt hàng đã tồn tại. Bạn có thể in mã QR ngay trong danh sách.",
     "品項已建立，可列印 QR Code。": "Đã tạo mặt hàng. Bạn có thể in mã QR.",
+    "只有管理員或品項建立者可以修改名稱。": "Chỉ quản trị viên hoặc người tạo mặt hàng mới có thể đổi tên.",
+    "品項名稱已更新，請從品項清單重新開啟。": "Tên mặt hàng đã thay đổi. Hãy mở lại từ danh sách mặt hàng.",
+    "品項名稱沒有變更。": "Tên mặt hàng không thay đổi.",
+    "同名品項已存在，請使用其他名稱。": "Tên mặt hàng đã tồn tại. Hãy chọn tên khác.",
+    "品項名稱已更新，原 QR Code 可繼續使用。": "Đã đổi tên mặt hàng. Bạn vẫn có thể dùng mã QR cũ.",
     "請先勾選要列印的標籤。": "Hãy chọn nhãn cần in trước.",
     "所選標籤編號無效。": "Mã nhãn đã chọn không hợp lệ.",
     "找不到所選的品項。": "Không tìm thấy mặt hàng đã chọn.",

@@ -24,7 +24,12 @@
           <li>
             <input type="checkbox" name="label" value="{{ job.id }}" aria-label="勾選 {{ job.name }}(Chọn {{ job.name }})">
             <a class="production-job-link" href="{{ url_for('.job', token=job.token) }}">{{ job.name }}</a>
-            <a class="button button-secondary" aria-label="單印 {{ job.name }} 的 QR Code(In riêng mã QR của {{ job.name }})" href="{{ url_for('.print_qr', job_id=job.id) }}">{{ icon('print') }}{{ bi('單印', 'In riêng') }}</a>
+            <div class="production-qr-actions">
+              {% if can_rename_job(current_user, job) %}
+                <a class="button button-secondary" aria-label="編輯名稱 {{ job.name }}(Đổi tên {{ job.name }})" href="{{ url_for('.edit_job', job_id=job.id) }}">{{ bi('編輯名稱', 'Đổi tên') }}</a>
+              {% endif %}
+              <a class="button button-secondary" aria-label="單印 {{ job.name }} 的 QR Code(In riêng mã QR của {{ job.name }})" href="{{ url_for('.print_qr', job_id=job.id) }}">{{ icon('print') }}{{ bi('單印', 'In riêng') }}</a>
+            </div>
           </li>
         {% endfor %}
       </ul>
