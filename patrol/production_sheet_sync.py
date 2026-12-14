@@ -2,6 +2,7 @@
 import json
 import logging
 import os
+import re
 from threading import Event, Lock, Thread
 from time import sleep
 
@@ -63,7 +64,10 @@ def _run(app, client, changed):
 
 def configure_sheet_sync(app):
     spreadsheet_id = os.environ.get("PRODUCTION_SHEET_ID", "").strip()
-    if app.testing or not spreadsheet_id:
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", spreadsheet_id):
+        return
+    app.config["PRODUCTION_SHEET_URL"] = f"https://docs.google.com/spreadsheets/d/{spreadsheet_id}/edit?gid=0#gid=0"
+    if app.testing:
         return
     raw = os.environ.get("PRODUCTION_SHEETS_CREDENTIALS_JSON", "")
     if not raw:

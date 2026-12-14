@@ -4,7 +4,12 @@
 <section id="report-results" class="panel spaced" aria-labelledby="report-title">
   <div class="section-heading"><h2 id="report-title">品項統計</h2>
     <span class="count-label">共 {{ runs }} 筆 · 已完工 {{ finished }} 筆 · 進行中 {{ runs - finished }} 筆</span></div>
-  <p><a class="button button-secondary" href="{{ url_for('production.export_analytics', **filters) }}">匯出 Excel</a></p>
+  <div class="production-form-actions production-report-actions">
+    <a class="button button-secondary" href="{{ url_for('production.export_analytics', **filters) }}">匯出 Excel</a>
+    {% if config.PRODUCTION_SHEET_URL %}
+      <a class="button button-secondary" href="{{ config.PRODUCTION_SHEET_URL }}" target="_blank" rel="noopener noreferrer">雲端資料</a>
+    {% endif %}
+  </div>
   {% if report %}
   <div class="table-scroll production-report-table production-run-table"><table aria-labelledby="report-title">
     <thead><tr><th scope="col">品項</th><th scope="col">已完工</th><th scope="col">進行中</th><th scope="col">投入人次</th>

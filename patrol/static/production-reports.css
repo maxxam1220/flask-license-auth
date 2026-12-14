@@ -4,6 +4,7 @@
   align-items: end;
   gap: 1rem;
 }
+.production-report-actions { margin-bottom: 1rem; }
 .production-report-table .cell-hint { display: block; }
 .production-report-table time { font-variant-numeric: tabular-nums; }
 .production-report-table td { overflow-wrap: anywhere; }

@@ -14,6 +14,20 @@ from test_production_flow import finish_form, start_form
 from test_production_maintenance import edit_fields, path, revision
 
 
+def test_admin_can_open_the_configured_sheet_beside_excel_export(application, actors_only, monkeypatch):
+    monkeypatch.setenv("PRODUCTION_SHEET_ID", "configured-report_42")
+    sync.configure_sheet_sync(application)
+    client = application.test_client()
+    login(client, "manager")
+    html = client.get("/production/analytics").text
+    assert html.index("匯出 Excel</a>") < html.index("雲端資料</a>")
+    assert ('href="https://docs.google.com/spreadsheets/d/configured-report_42/edit?gid=0#gid=0" '
+            'target="_blank" rel="noopener noreferrer">雲端資料</a>') in html
+    login(client, "inspector")
+    assert "configured-report_42" not in client.get("/production/history").text
+    assert client.get("/production/analytics").status_code == 403
+
+
 def test_only_successful_commits_wake_the_publisher(application, actors_only):
     changed = application.extensions["production_sheet_changed"] = Event()
     job = ProductionJob(name="蘋果", created_by_id=actors_only["inspector"].id)
