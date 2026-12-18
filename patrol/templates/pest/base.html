@@ -1,0 +1,12 @@
+{% extends 'base.html' %}
+{% from '_ui.html' import icon, csrf %}
+{% block head %}
+  {{ super() }}
+  <link rel="stylesheet" href="{{ url_for('static', filename='pest.css') }}">
+{% endblock %}
+{% block body_class %}{{ super() }} pest-site{% endblock %}
+{% block content %}
+  <div class="pest-workspace" lang="zh-Hant">
+    {% block pest_content %}{% endblock %}
+  </div>
+{% endblock %}

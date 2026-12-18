@@ -51,6 +51,9 @@ from ready_patrol import ready_patrol_points
 from production import bp as production_bp
 from production_models import ProductionRun
 from production_sheet_sync import configure_sheet_sync
+from pest import bp as pest_bp, can_access_pest
+from pest_catalog import POINTS as PEST_POINTS
+from pest_sync import configure_pest_sync
 from daily_rounds import daily2_anytime, next_daily2_slot
 from patrol_calendar import FIXED_FREQUENCIES, scheduled_weekdays, is_fixed_schedule_day, is_excluded_day, obligation_required, has_calendar_year, CALENDAR_COVERAGE_END
 from safety_leave import can_manage_safety_leave, get_safety_leave_dates, register_routes as register_safety_leave
@@ -61,6 +64,7 @@ from issues import (IssueActionError, append_resolution_photos, can_resolve_issu
 TAIPEI = ZoneInfo("Asia/Taipei")
 DEVICE_COOKIE = "patrol_device"
 QR_RETURN_PATH = re.compile(r"/c/([A-Za-z0-9_-]{1,100})")
+PEST_RETURN_PATH = re.compile(r"/pest/check/(box|lamp|bait)/([A-Z0-9]+-[0-9]{2})")
 PASSWORD_MIN_LENGTH = 6
 PASSWORD_MAX_LENGTH = 256
 UI_LANGUAGES = {"zh-Hant": "繁體中文", "id": "Bahasa Indonesia（印尼文）", "vi": "Tiếng Việt（越南文）"}
@@ -317,6 +321,8 @@ def create_app(config=None):
     register_safety_leave(app, now_utc=lambda: now_utc())
     app.register_blueprint(production_bp)
     configure_sheet_sync(app)
+    app.register_blueprint(pest_bp)
+    configure_pest_sync(app)
 
     def in_production_site():
         return request.path == "/production" or request.path.startswith("/production/")
@@ -389,6 +395,7 @@ def create_app(config=None):
                 "simple_executor_ui": uses_simple_executor_ui(user), "home_url": home_url(user),
                 "can_view_executor_issues": can_view_executor_issues(user),
                 "can_manage_safety_leave": can_manage_safety_leave(user),
+                "can_access_pest": can_access_pest(user),
                 "calendar_coverage_end": CALENDAR_COVERAGE_END,
                 "missed_start_date": app.config["MISSED_START_DATE"],
                 "localized_point_name": localized_point_name, "client_i18n": client_catalog(),
@@ -472,6 +479,9 @@ def create_app(config=None):
                             "record_detail.html", "issues.html", "missed.html", "devices.html",
                             "admin_devices.html", "points.html", "users.html", "login_records.html", "safety_leave.html",
                         })
+        if request.blueprint == pest_bp.name:
+            can_scan = bool(can_access_pest(viewer) and not viewer.must_change_password
+                            and template.name in {"pest/home.html", "pest/check.html", "pest/history.html"})
         if request.blueprint == production_bp.name:
             can_scan = bool(viewer and not viewer.must_change_password and template.name in {
                 "production/home.html", "production/job.html", "production/qrs.html",
@@ -557,7 +567,7 @@ def create_app(config=None):
                 abort(400, description="表單已過期，請重新載入頁面後再試。")
         if g.user and g.user.must_change_password and request.endpoint not in ("change_password", "logout", "production_change_password", "production_logout", "static", "healthz", "offline_page", "offline_worker", "ui_preferences"):
             if (request.method == "GET" and request.endpoint not in (None, "login", "production_login")
-                    and (request.endpoint in ("checkin", "production.job") or not session.get("after_password")
+                    and (request.endpoint in ("checkin", "production.job", "pest.check") or not session.get("after_password")
                          or session["after_password"] == url_for("dashboard"))):
                 session["after_password"] = safe_next(request.full_path.rstrip("?"))
             return redirect(url_for(account_endpoint("change_password"), next=safe_next(session.get("after_password"))))
@@ -574,7 +584,7 @@ def create_app(config=None):
         camera_policy = "(self)" if can_scan else "()"
         response.headers["Permissions-Policy"] = f"camera={camera_policy}, microphone=(), geolocation=()"
         if request.endpoint != "static":
-            response.headers["Cache-Control"] = "private, no-store" if request.endpoint in ("photo_file", "issue_photo_file", "export_issues_xlsx", "ui_preferences") else "no-store"
+            response.headers["Cache-Control"] = "private, no-store" if request.endpoint in ("photo_file", "issue_photo_file", "pest.photo", "export_issues_xlsx", "ui_preferences") else "no-store"
         if app.config["COOKIE_SECURE"]:
             response.headers["Strict-Transport-Security"] = "max-age=31536000"
         return response
@@ -593,6 +603,8 @@ def create_app(config=None):
         args = request.view_args or {}
         if request.endpoint in ("confirm_checkin", "checkin"):
             return url_for("checkin", token=args["token"])
+        if request.endpoint == "pest.check":
+            return url_for("pest.check", kind=args["kind"], code=args["code"])
         if request.endpoint in ("resolve_issue", "reopen_issue"):
             # This remains an encoded query value on a fixed local detail URL.
             # It is normalized with the authenticated role after sign-in.
@@ -602,7 +614,7 @@ def create_app(config=None):
             # Preserve the scanned QR through sign-in. The authenticated GET
             # rechecks point availability and category before showing the link.
             destination = request.form.get("next", "")
-            return devices_url(destination if QR_RETURN_PATH.fullmatch(destination) else "")
+            return devices_url(destination if QR_RETURN_PATH.fullmatch(destination) or PEST_RETURN_PATH.fullmatch(destination) else "")
         if request.endpoint in ("change_password", "production_change_password"):
             return url_for(account_endpoint("change_password"), next=safe_next(request.form.get("next")))
         destinations = {"create_point": "points", "update_point": "points", "rotate_point_qr": "points",
@@ -696,6 +708,9 @@ def create_app(config=None):
         binding = device_binding()
         return binding.status if binding else "none"
 
+    app.extensions["pest_device_binding"] = device_binding
+    app.extensions["pest_lock_user"] = lock_current_user
+
     def browser_in_use_by_another_account():
         # Setting the single device cookie here would silently strand the first
         # account before an administrator has approved the second request.
@@ -778,6 +793,10 @@ def create_app(config=None):
         value = request.form.get("next") if request.method == "POST" else request.args.get("next")
         if value is None:
             value = session.get("after_binding", "")
+        pest_match = PEST_RETURN_PATH.fullmatch(value or "")
+        if pest_match and can_access_pest(g.user) and pest_match.groups() in PEST_POINTS:
+            session["after_binding"] = value
+            return value
         match = QR_RETURN_PATH.fullmatch(value or "")
         point = db.session.scalar(select(Point).where(Point.qr_token == match.group(1))) if match else None
         if (point and point.deleted_at is None and can_access_point(g.user, point)

@@ -39,6 +39,7 @@
   <div class="dashboard-actions">
     {{ scanner_button('dashboard', '掃描巡檢點') }}
     <a class="button button-secondary" href="{{ records_query_url }}">{{ icon('list') }}查看紀錄</a>
+    {% if can_access_pest %}<a class="button button-secondary" href="{{ url_for('pest.home') }}">{{ icon('circle-check') }}病媒巡檢</a>{% endif %}
   </div>
   {% endif %}
   <div class="dashboard-heading-copy">

@@ -787,6 +787,14 @@
     "id": "{count} foto dipilih. Foto dikirim saat check-in dikonfirmasi.",
     "vi": "Đã chọn {count} ảnh. Ảnh chỉ được gửi khi xác nhận chấm công."
   },
+  "送出檢查紀錄": {
+    "id": "Kirim catatan pemeriksaan",
+    "vi": "Gửi biên bản kiểm tra"
+  },
+  "已選 {count} 張，送出檢查紀錄時才會上傳。": {
+    "id": "{count} foto dipilih. Foto akan diunggah saat catatan pemeriksaan dikirim.",
+    "vi": "Đã chọn {count} ảnh. Ảnh chỉ được tải lên khi bạn gửi biên bản kiểm tra."
+  },
   "準備離線": {
     "id": "Siapkan offline",
     "vi": "Chuẩn bị"

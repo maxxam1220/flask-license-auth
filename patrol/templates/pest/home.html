@@ -1,0 +1,41 @@
+{% extends 'pest/base.html' %}
+{% from 'pest/_filters.html' import device_filters %}
+{% set title = '病媒巡檢' %}
+{% block pest_content %}
+  <header class="page-heading">
+    <div>
+      <h1>病媒巡檢</h1>
+      <p>掃描設備標籤，或依類別與樓層選擇設備填寫。</p>
+    </div>
+  </header>
+  <nav class="pest-actions" aria-label="病媒巡檢工具">
+    {% if can_scan %}
+      <button type="button" class="button button-primary" data-qr-start aria-controls="patrol-scanner" aria-haspopup="dialog" hidden>
+        {{ icon('qr') }}掃描設備
+      </button>
+    {% endif %}
+    <a class="button button-secondary" href="{{ url_for('pest.history') }}">{{ icon('list') }}檢查紀錄</a>
+    {% if sheet_url %}<a class="button button-secondary" href="{{ sheet_url }}" target="_blank" rel="noopener noreferrer">{{ icon('grid') }}雲端資料</a>{% endif %}
+    {% if can_manage %}<a class="button button-secondary" href="{{ url_for('pest.labels') }}">{{ icon('print') }}列印 QR 標籤</a>{% endif %}
+  </nav>
+  <section class="pest-panel" aria-labelledby="pest-points">
+    <h2 class="pest-section-title" id="pest-points">選擇設備</h2>
+    {{ device_filters(url_for('pest.home'), kinds, floors, selected_kind, selected_floor) }}
+    <div class="pest-devices">
+      {% for key, label in kinds.items() %}
+        {% set group = points|selectattr('kind', 'equalto', key)|list %}
+        {% if group %}
+          <details class="pest-group"{% if selected_kind or selected_floor %} open{% endif %}>
+            <summary>{{ label }}<small>{{ group|length }} 處</small></summary>
+            <ul class="pest-device-grid" aria-label="{{ label }}">
+              {% for point in group %}
+                <li><a href="{{ url_for('pest.check', kind=point.kind, code=point.code) }}" aria-label="填寫{{ label }} {{ point.code }}">{{ point.code }}{{ icon('arrow') }}</a></li>
+              {% endfor %}
+            </ul>
+          </details>
+        {% endif %}
+      {% endfor %}
+      {% if not points %}<p class="pest-help">此類別與樓層沒有設備。</p>{% endif %}
+    </div>
+  </section>
+{% endblock %}

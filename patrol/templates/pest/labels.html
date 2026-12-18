@@ -1,0 +1,41 @@
+{% from 'pest/_filters.html' import device_filters %}
+{% from '_ui.html' import icon %}
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>病媒設備 QR 標籤 · 巡點</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='pest.css') }}">
+  <script defer src="{{ url_for('static', filename='app.js') }}"></script>
+</head>
+<body class="pest-print-page">
+  <main>
+    <header class="pest-print-tools">
+      <a class="back-link" href="{{ url_for('pest.home') }}">{{ icon('back') }}病媒巡檢</a>
+      <h1>設備 QR 標籤</h1>
+      {{ device_filters(url_for('pest.labels'), kinds, floors, selected_kind, selected_floor) }}
+      {% if points %}
+        <button class="button button-primary" data-print type="button">{{ icon('print') }}列印 {{ points|length }} 張標籤</button>
+        <p class="pest-help">請選 A4 直式、實際大小，並關閉頁首與頁尾。</p>
+      {% else %}
+        <p class="pest-help">此類別與樓層沒有設備。</p>
+      {% endif %}
+    </header>
+    {% for group in points|batch(18) %}
+      <section class="pest-print-sheet" aria-label="標籤第 {{ loop.index }} 頁">
+        {% for point in group %}
+          <article class="pest-label pest-label-{{ point.kind }}">
+            <div>
+              <strong>{{ kinds[point.kind] }}</strong><span>檢查卡</span>
+              <a href="{{ url_for('pest.check', kind=point.kind, code=point.code) }}">{{ point.code }}</a>
+            </div>
+            <img width="160" height="160" src="{{ qr_images[(point.kind, point.code)] }}" alt="{{ kinds[point.kind] }} {{ point.code }} QR Code">
+          </article>
+        {% endfor %}
+      </section>
+    {% endfor %}
+  </main>
+</body>
+</html>

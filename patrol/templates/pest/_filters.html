@@ -1,0 +1,22 @@
+{% macro device_filters(action, kinds, floors, selected_kind, selected_floor) %}
+  <form class="pest-filters" action="{{ action }}" method="get">
+    <label>設備類別
+      <select name="kind">
+        <option value="">全部類別</option>
+        {% for key, label in kinds.items() %}
+          <option value="{{ key }}"{% if selected_kind == key %} selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>樓層
+      <select name="floor">
+        <option value="">全部樓層</option>
+        {% for floor in floors %}
+          <option value="{{ floor }}"{% if selected_floor == floor %} selected{% endif %}>{{ floor }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <button class="button button-secondary" type="submit">篩選</button>
+    {% if selected_kind or selected_floor %}<a class="button button-text" href="{{ action }}">清除篩選</a>{% endif %}
+  </form>
+{% endmacro %}

@@ -1,0 +1,40 @@
+{% extends 'pest/base.html' %}
+{% set title = point.label ~ ' ' ~ point.code %}
+{% block pest_content %}
+  <a class="back-link" href="{{ url_for('pest.home') }}">{{ icon('back') }}病媒巡檢</a>
+  <header class="page-heading">
+    <div><h1>{{ point.label }} {{ point.code }}</h1><p>{{ point.location }} · 檢查員 {{ current_user.display_name }}</p></div>
+  </header>
+  <form method="post" class="pest-form pest-panel" enctype="multipart/form-data">
+    {{ csrf() }}
+    <input type="hidden" name="submission_id" value="{{ submission_id }}">
+    <h2 class="pest-section-title">檢查項目</h2>
+    {% if error %}<p role="alert" class="pest-errors" tabindex="-1" data-error-focus>{{ error }}</p>{% endif %}
+    {% for question in questions %}
+      {% set field = 'q' ~ loop.index %}
+      {% set answer = answers[loop.index0] %}
+      <fieldset>
+        <legend>{{ loop.index }}. {{ question }}</legend>
+        <div class="pest-answers">
+          {% for value, label in [('yes', '是'), ('no', '否')] %}
+            <label><input type="radio" name="{{ field }}" value="{{ value }}" required{% if answer == value %} checked{% endif %}>{{ label }}</label>
+          {% endfor %}
+        </div>
+      </fieldset>
+    {% endfor %}
+    <label class="pest-note-label" for="pest-note">備註 <span class="optional-label">選填</span></label>
+    <textarea id="pest-note" name="note" rows="3" maxlength="2000">{{ note }}</textarea>
+    <div class="photo-field" data-photo-upload data-photo-submit-label="送出檢查紀錄">
+      <label id="pest-photo-label" for="pest-photos">檢查照片 <span class="optional-label">選填</span></label>
+      <label class="photo-picker-box" for="pest-photos">
+        <span class="photo-picker-caption">{{ icon('camera') }}<span><strong data-photo-caption>選擇檢查照片</strong><small>可從相簿選取，或使用手機的拍照選項。</small></span></span>
+        <input id="pest-photos" name="photos" type="file" multiple accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.jpg,.jpeg,.png,.webp,.heic,.heif" aria-labelledby="pest-photo-label" aria-describedby="pest-photo-help pest-photo-status" data-photo-input>
+      </label>
+      <p class="photo-guidance" id="pest-photo-help">最多 3 張，每張不超過 8 MB。支援 JPG、PNG、WebP、HEIC。<span data-photo-mode>重新選取會取代目前選擇。</span></p>
+      <p class="photo-feedback" id="pest-photo-status" role="status" data-photo-feedback></p>
+      <div class="photo-preview-list" data-photo-previews></div>
+      <div hidden><button type="button" class="button button-secondary" data-photo-clear>清空已選照片</button></div>
+    </div>
+    <div class="pest-actions"><button class="button button-primary" type="submit" data-loading-text="正在儲存檢查紀錄…">{{ icon('check') }}送出檢查紀錄</button></div>
+  </form>
+{% endblock %}

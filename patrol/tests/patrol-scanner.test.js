@@ -64,6 +64,7 @@ function simulate(options = {}) {
   const background = element({ inert: false });
   if (options.backgroundAria !== undefined) background.setAttribute('aria-hidden', options.backgroundAria);
   const body = element(), html = element();
+  if (options.pestAccess) body.setAttribute('data-pest-access', '');
   html.append(body); body.append(background); body.append(dialog);
   hooks.dialog = dialog;
   const track = element({ stopped: false, stop() { this.stopped = true; } });
@@ -134,6 +135,22 @@ function simulate(options = {}) {
   return { start, starts, draft, keep, discard, close, retry, status, englishStatus, dialog, video, track, stream, document, window, frames, background,
     requests, constraints, destinations, timers, click, step };
 }
+
+test('pest QR scans require access and stay on the local online check card', async () => {
+  const path = '/pest/check/lamp/B1F-01';
+  for (const [raw, allowed] of [[origin + path, true], ['/pest/check/bait/1F-33', true],
+    ['https://other.example' + path, false], [path + '?redirect=//other.example', false],
+    ['/pest/check/box/../1F-01', false], ['/pest/check/unknown/1F-01', false]]) {
+    const scan = simulate({ pestAccess: true, detect: () => [qr(raw)], route: () => '/offline' });
+    scan.click(scan.start);
+    await nextTurn();
+    assert.deepEqual(scan.destinations, allowed ? [new URL(raw, origin).pathname] : []);
+  }
+  const denied = simulate({ detect: () => [qr(path)] });
+  denied.click(denied.start);
+  await nextTurn();
+  assert.deepEqual(denied.destinations, []);
+});
 
 for (const selected of ['id', 'vi']) {
   test('scanner errors localize to ' + selected + ' and restore default Chinese without restarting the camera', async () => {

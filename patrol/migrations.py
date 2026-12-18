@@ -18,9 +18,10 @@ from models import (AuditLog, Inspection, InspectionIssue, InspectionPhoto, Issu
                     ENGINEERING_TITLE_RULE, EXECUTION_SLOT_RULE, EXECUTOR_VISIT_RULE, POINT_INSPECTION_TEAM_RULE, POINT_PENDING_FREQUENCY_RULE, RevokedSession, SchemaVersion, User, db, protect_execution_link, protect_legacy_exemptions)
 from safety_leave import SafetyLeaveExclusion
 from production_models import ProductionJob, ProductionRun
+from pest_models import PestPhoto, PestRecord
 
 
-LATEST_VERSION = 22
+LATEST_VERSION = 23
 MIGRATION_LOCK_ID = 714032610302
 BASE_TABLES = frozenset({
     "patrol_users", "patrol_points", "patrol_point_schedules",
@@ -153,6 +154,9 @@ def _upgrade_locked(connection) -> int:
             open_index = next(index for index in runs.indexes if index.name == "uq_production_open_employee_job")
             open_index.drop(connection, checkfirst=True)
             open_index.create(connection)
+        if current < 23:
+            PestRecord.__table__.create(connection, checkfirst=True)
+            PestPhoto.__table__.create(connection, checkfirst=True)
 
     version_table.create(connection, checkfirst=True)
     _validate_current(connection)
@@ -593,10 +597,15 @@ def _validate_current(connection):
     expected_tables = BASE_TABLES | {"patrol_inspection_photos", "patrol_schema_versions",
                                    "patrol_inspection_issues", "patrol_issue_events", PatrolExecution.__tablename__, revoked,
                                    LoginEvent.__tablename__, OfflineSubmission.__tablename__, IssueEventPhoto.__tablename__,
-                                   SafetyLeaveExclusion.__tablename__, ProductionJob.__tablename__, ProductionRun.__tablename__}
+                                   SafetyLeaveExclusion.__tablename__, ProductionJob.__tablename__, ProductionRun.__tablename__,
+                                   PestRecord.__tablename__, PestPhoto.__tablename__}
     if not expected_tables <= set(inspector.get_table_names()):
         raise SchemaMigrationError("Required patrol tables are missing after migration.")
     runs = ProductionRun.__tablename__
+    for model, key in ((PestRecord, "submission_id"), (PestPhoto, "drive_id")):
+        table = model.__tablename__
+        if not set(model.__table__.columns.keys()) <= _column_names(connection, table) or (key,) not in _unique_keys(connection, table):
+            raise SchemaMigrationError(f"Missing pest check fields or uniqueness constraint on {table}.")
     if not {"deleted_at", "finished_recorded_at"} <= _column_names(connection, runs):
         raise SchemaMigrationError("Manufacturing completion and deletion timestamps are missing.")
     open_index = next((i for i in inspector.get_indexes(runs) if i["name"] == "uq_production_open_employee_job"), {})

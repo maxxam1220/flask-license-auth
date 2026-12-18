@@ -92,8 +92,11 @@
 
   function confirmationPath(value) {
     // Check the original text before URL resolution can normalize dot segments or escapes.
-    if (typeof value !== 'string' ||
-        !/^(?:https?:\/\/[A-Za-z0-9.:\[\]-]+)?\/c\/[A-Za-z0-9_-]{1,100}$/.test(value)) return null;
+    if (typeof value !== 'string') return null;
+    const patrol = /^(?:https?:\/\/[A-Za-z0-9.:\[\]-]+)?\/c\/[A-Za-z0-9_-]{1,100}$/.test(value);
+    const pest = document.body.getAttribute('data-pest-access') !== null &&
+      /^(?:https?:\/\/[A-Za-z0-9.:\[\]-]+)?\/pest\/check\/(box|lamp|bait)\/(B1F|[1-4]F|4MF)-\d{2}$/.test(value);
+    if (!patrol && !pest) return null;
     try {
       const url = new URL(value, location.origin);
       return url.origin === location.origin ? url.pathname : null;
@@ -190,7 +193,7 @@
     const navigationGeneration = generation;
     const stillCurrent = () => generation === navigationGeneration && !isOpen() && !document.hidden;
     try {
-      const route = window.PatrolOffline?.route;
+      const route = path.startsWith('/pest/') ? null : window.PatrolOffline?.route;
       const destination = typeof route === 'function' ? await route(path) : path;
       if (!stillCurrent()) return;
       const url = new URL(destination || path, location.origin);
