@@ -4,9 +4,10 @@ from collections import Counter
 from datetime import datetime, time, timedelta, timezone
 from functools import lru_cache
 import io
+import re
 from uuid import UUID, uuid4
 
-from flask import Blueprint, Response, abort, current_app, flash, g, redirect, render_template, request, url_for
+from flask import Blueprint, Response, abort, current_app, flash, g, redirect, render_template, request, session, url_for
 import qrcode
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
@@ -25,6 +26,9 @@ bp = Blueprint("pest", __name__, url_prefix="/pest")
 STAGING_LIMIT = 32 * 1024 * 1024
 FLOORS = tuple(dict.fromkeys(point.location for point in POINTS.values()))
 TOTALS_BY_KIND = Counter(point.kind for point in POINTS.values())
+LABEL_PATH = re.compile(r"/pest/check/(box|lamp|bait)/([A-Z0-9]+-[0-9]{2})")
+SCAN_LIFETIME = timedelta(minutes=15)
+SCAN_REQUIRED = "請使用上方 SCAN 掃描現場設備的 QR 標籤，再填寫檢查表。"
 
 
 def can_access_pest(user):
@@ -42,8 +46,7 @@ def require_pest_user():
 @bp.context_processor
 def pest_context():
     allowed = can_access_pest(g.get("user"))
-    return {"kinds": KINDS, "can_manage": allowed,
-            "sheet_url": current_app.config.get("PEST_SHEET_URL", "") if allowed else ""}
+    return {"kinds": KINDS, "sheet_url": current_app.config.get("PEST_SHEET_URL", "") if allowed else ""}
 
 
 def _point(kind, code):
@@ -78,10 +81,8 @@ def _station_page(pending_only):
         PestRecord.created_at >= start, PestRecord.created_at < end).distinct()
     completed = POINTS.keys() & set(db.session.execute(query))
     done_by_kind = Counter(kind for kind, _ in completed)
-    if pending_only:
-        selection["points"] = [p for p in selection["points"] if (p.kind, p.code) not in completed]
     return render_template("pest/home.html", **selection, pending_only=pending_only, monday=monday, sunday=sunday,
-                           total=len(POINTS), completed=len(completed), done_by_kind=done_by_kind,
+                           total=len(POINTS), completed=len(completed), completed_points=completed, done_by_kind=done_by_kind,
                            totals_by_kind=TOTALS_BY_KIND)
 
 
@@ -95,8 +96,50 @@ def pending():
     return _station_page(pending_only=True)
 
 
+@bp.post("/scan")
+def scan():
+    # The existing printed path identifies the station. Only an authenticated
+    # scanner POST can start a form. Do not accept a user-supplied return URL.
+    labels = request.form.getlist("label")
+    match = LABEL_PATH.fullmatch(labels[0]) if len(labels) == 1 else None
+    if not match:
+        abort(400, description="請掃描本站的病媒設備 QR Code。")
+    point = _point(*match.groups())
+    user = current_app.extensions["pest_lock_user"]()
+    if not can_access_pest(user):
+        abort(403)
+    binding = current_app.extensions["pest_device_binding"]()
+    if not binding or binding.status != "approved":
+        session.pop("pest_scan", None)
+        flash("請先完成手機綁定，核准後再用上方 SCAN 掃描設備。", "info")
+        return redirect(url_for("devices"), code=303)
+
+    # One pending form per signed login. The UUID is also the database's
+    # unique submission key, so concurrent retries cannot create a second row.
+    session["pest_scan"] = {
+        "point": [point.kind, point.code], "user": user.id, "version": user.auth_version,
+        "binding": binding.id, "id": str(uuid4()),
+        "issued": current_app.extensions["pest_now_utc"]().timestamp(),
+    }
+    return redirect(url_for(".check", kind=point.kind, code=point.code), code=303)
+
+
+def _active_scan(point, user, binding):
+    ticket = session.get("pest_scan")
+    if (not ticket or not binding or binding.status != "approved"
+            or ticket["user"] != user.id or ticket["version"] != user.auth_version
+            or ticket["binding"] != binding.id or ticket["point"] != [point.kind, point.code]):
+        return None
+    age = current_app.extensions["pest_now_utc"]().timestamp() - ticket["issued"]
+    if not 0 <= age < SCAN_LIFETIME.total_seconds():
+        session.pop("pest_scan", None)
+        return None
+    return ticket["id"]
+
+
 def _check_page(point, submission_id, answers, note="", error="", status=200):
     return render_template("pest/check.html", point=point, questions=QUESTIONS_BY_KIND[point.kind],
+                           scan_minutes=int(SCAN_LIFETIME.total_seconds() // 60),
                            submission_id=submission_id, answers=answers, note=note, error=error), status
 
 
@@ -105,7 +148,7 @@ def _previous_submission(submission_id, point, user):
     if record is None:
         return None
     if (record.user_id, record.kind, record.code) != (user.id, point.kind, point.code):
-        abort(409, description="這份表單已失效，請重新開啟點位後填寫。")
+        abort(403, description=SCAN_REQUIRED)
     flash("這份表單已送出，請查看原紀錄。", "info")
     return redirect(url_for(".history", record=record.id), code=303)
 
@@ -124,31 +167,34 @@ def check(kind, code):
     if not can_access_pest(user):
         abort(403, description="此帳號沒有病媒巡檢權限。")
     binding = current_app.extensions["pest_device_binding"]()
-    if not binding or binding.status != "approved":
-        if request.method == "POST":
-            abort(403, description="此瀏覽器尚未核准，請先完成手機綁定。")
-        return redirect(url_for("devices", next=request.path))
-
+    active_id = _active_scan(point, user, binding)
     if request.method == "GET":
-        return _check_page(point, str(uuid4()), [""] * 4)
+        if not active_id:
+            flash(SCAN_REQUIRED, "info")
+            return redirect(url_for(".home"))
+        return _previous_submission(active_id, point, user) or _check_page(point, active_id, [""] * 4)
+    if not binding or binding.status != "approved":
+        abort(403, description="此瀏覽器尚未核准，請先完成手機綁定。")
     submission_id = request.form.get("submission_id", "")
     try:
         valid_id = str(UUID(submission_id)) == submission_id and len(request.form.getlist("submission_id")) == 1
     except ValueError:
         valid_id = False
+    if not valid_id:
+        abort(403, description=SCAN_REQUIRED)
+    previous = _previous_submission(submission_id, point, user)
+    if previous is not None:
+        return previous
+    if submission_id != active_id:
+        abort(403, description=SCAN_REQUIRED)
     answers = [request.form.get(f"q{i}", "") for i in range(1, 5)]
     note = request.form.get("note", "").replace("\r\n", "\n").replace("\r", "\n").strip()
 
     def form_error(message, status=400):
         if any(file.filename for file in request.files.getlist("photos")):
             message += " 請重新選擇照片後送出。"
-        return _check_page(point, submission_id if valid_id else str(uuid4()), answers, note, message, status)
+        return _check_page(point, submission_id, answers, note, message, status)
 
-    if not valid_id:
-        return form_error("這份表單已失效，請確認內容後重新送出。", 409)
-    previous = _previous_submission(submission_id, point, user)
-    if previous is not None:
-        return previous
     if any(request.form.getlist(f"q{i}") not in (["yes"], ["no"]) for i in range(1, 5)):
         return form_error("四個檢查項目都需要勾選「是」或「否」。")
     if len(note) > 2000 or any((ord(c) < 32 and c not in "\t\n") or ord(c) == 127 for c in note):
@@ -178,6 +224,7 @@ def check(kind, code):
         if previous is None:
             raise
         return previous
+    session.pop("pest_scan", None)
     notify_pest_sync()
     flash("病媒巡檢已儲存。", "success")
     return redirect(url_for(".history", record=record.id), code=303)
@@ -235,6 +282,8 @@ def _point_qr(point):
 
 @bp.get("/labels")
 def labels():
+    if g.user.role != "admin":
+        abort(403)
     selection = _point_list()
     images = {(p.kind, p.code): "data:image/png;base64," + base64.b64encode(_point_qr(p)).decode("ascii")
               for p in selection["points"]}
@@ -243,4 +292,6 @@ def labels():
 
 @bp.get("/qr/<kind>/<code>.png")
 def qr(kind, code):
+    if g.user.role != "admin":
+        abort(403)
     return Response(_point_qr(_point(kind, code)), mimetype="image/png")

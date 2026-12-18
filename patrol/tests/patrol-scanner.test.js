@@ -66,6 +66,7 @@ function simulate(options = {}) {
   const body = element(), html = element();
   if (options.pestAccess) body.setAttribute('data-pest-access', '');
   if (options.pestOnly) body.setAttribute('data-pest-only', '');
+  if (options.pestPage) body.setAttribute('data-pest-page', '');
   html.append(body); body.append(background); body.append(dialog);
   hooks.dialog = dialog;
   const track = element({ stopped: false, stop() { this.stopped = true; } });
@@ -74,13 +75,25 @@ function simulate(options = {}) {
   const requests = [];
   const constraints = [];
   const destinations = [];
+  const pestPosts = [];
+  const inputs = [{ name: 'label', type: 'hidden', value: '' }, { name: 'csrf_token', type: 'hidden', value: 'test-token' }];
+  inputs.namedItem = name => inputs.find(input => input.name === name);
+  function sendScan() {
+    if (options.submitError) throw new Error('form submission unavailable');
+    pestPosts.push(Object.fromEntries(inputs.map(input => [input.name, input.value])));
+  }
+  const scanForm = options.noScanForm ? null : {
+    method: 'post', action: origin + '/pest/scan', elements: inputs, submit: sendScan,
+    requestSubmit: options.legacySubmit ? undefined : sendScan,
+  };
   const frames = [];
   let timerId = 0;
   const document = element({
     hidden: false, currentScript: options.currentScript === undefined ? { src: origin + '/static/patrol-scanner.js?v=1' } : options.currentScript,
     body, documentElement: html, activeElement: null,
-    forms: options.forms || [],
+    forms: [...(options.forms || []), ...(scanForm ? [scanForm] : [])],
     querySelector: selector => selector === 'form[data-submitting="true"]' ? (options.submitting ? {} : null) :
+      selector === 'form[data-pest-scan]' ? scanForm :
       selector === '[data-offline-checkin]' ? options.offlineForm || null : lookup(selector),
     querySelectorAll: selector => { assert.equal(selector, '[data-qr-start]'); return starts; },
     head: { append(script) {
@@ -134,23 +147,26 @@ function simulate(options = {}) {
     await nextTurn();
   }
   return { start, starts, draft, keep, discard, close, retry, status, englishStatus, dialog, video, track, stream, document, window, frames, background,
-    requests, constraints, destinations, timers, click, step };
+    requests, constraints, destinations, pestPosts, scanForm, timers, click, step };
 }
 
-test('pest QR scans require access and stay on the local online check card', async () => {
+test('only an authorized same-origin pest label is posted with the scan form CSRF; no raw URL or offline navigation', async () => {
   const path = '/pest/check/lamp/B1F-01';
   for (const [raw, allowed] of [[origin + path, true], ['/pest/check/bait/1F-33', true],
     ['https://other.example' + path, false], [path + '?redirect=//other.example', false],
     ['/pest/check/box/../1F-01', false], ['/pest/check/unknown/1F-01', false]]) {
-    const scan = simulate({ pestAccess: true, detect: () => [qr(raw)], route: () => '/offline' });
+    const scan = simulate({ pestAccess: true, detect: () => [qr(raw)], route: () => assert.fail('pest label used offline routing') });
     scan.click(scan.start);
     await nextTurn();
-    assert.deepEqual(scan.destinations, allowed ? [new URL(raw, origin).pathname] : []);
+    assert.deepEqual(scan.destinations, []);
+    assert.deepEqual(scan.pestPosts, allowed ? [{ label: new URL(raw, origin).pathname, csrf_token: 'test-token' }] : []);
+    if (allowed) assert.equal(scan.track.stopped, true);
   }
   const denied = simulate({ detect: () => [qr(path)] });
   denied.click(denied.start);
   await nextTurn();
   assert.deepEqual(denied.destinations, []);
+  assert.deepEqual(denied.pestPosts, []);
 });
 
 test('an auditor can scan a pest label after a patrol label is ignored', async () => {
@@ -163,7 +179,64 @@ test('an auditor can scan a pest label after a patrol label is ignored', async (
   assert.match(scan.status.textContent, /病媒設備/);
   value = origin + path;
   await scan.step();
-  assert.deepEqual(scan.destinations, [path]);
+  assert.deepEqual(scan.destinations, []);
+  assert.deepEqual(scan.pestPosts.map(post => post.label), [path]);
+});
+
+for (const problem of ['missing form', 'wrong method', 'wrong action', 'missing label', 'submit error']) {
+  test('pest scan keeps its refresh prompt open without GET fallback on ' + problem, async () => {
+    const s = simulate({ pestAccess: true, detect: () => [qr('/pest/check/lamp/1F-01')],
+      noScanForm: problem === 'missing form', submitError: problem === 'submit error' });
+    if (problem === 'wrong method') s.scanForm.method = 'get';
+    if (problem === 'wrong action') s.scanForm.action = origin + '/pest/check/lamp/1F-01';
+    if (problem === 'missing label') s.scanForm.elements.shift();
+    s.click(s.start);
+    await nextTurn();
+    assert.equal(s.dialog.open, true);
+    assert.equal(s.track.stopped, true);
+    assert.match(s.status.textContent, /重新整理/);
+    assert.deepEqual(s.pestPosts, []);
+    assert.deepEqual(s.destinations, []);
+  });
+}
+
+test('rescanning preserved pest answers only posts a different label after explicit discard', async () => {
+  const current = '/pest/check/lamp/1F-01', next = '/pest/check/bait/1F-01';
+  const form = post({ type: 'radio', name: 'q1', checked: true, defaultChecked: true });
+  form.classList = { contains: name => name === 'pest-form' };
+  let scanned = current, allowed = 0;
+  const s = simulate({ pestPage: true, pestAccess: true, pathname: current, forms: [form],
+    detect: () => [qr(scanned)], legacySubmit: true, delayedClose: true,
+    route: () => assert.fail('pest label used offline routing'), allowNavigation: () => allowed++ });
+  s.click(s.start);
+  await nextTurn();
+  assert.equal(s.discard.hidden, true);
+  s.click(s.discard);
+  assert.deepEqual(s.pestPosts, []);
+  s.click(s.keep);
+  scanned = next;
+  s.click(s.start);
+  await nextTurn();
+  assert.equal(s.discard.hidden, false);
+  assert.equal(allowed, 0);
+  s.click(s.discard);
+  s.dialog.dispatchEvent(new Event('close'));
+  s.click(s.discard);
+  assert.equal(allowed, 1);
+  assert.deepEqual(s.destinations, []);
+  assert.deepEqual(s.pestPosts.map(post => post.label), [next]);
+});
+
+test('a hidden page drops a late pest camera result before submitting a scan', async () => {
+  const read = delayed(), s = simulate({ pestAccess: true, detect: () => read.promise });
+  s.click(s.start);
+  await nextTurn();
+  s.document.hidden = true;
+  s.document.dispatchEvent(new Event('visibilitychange'));
+  read.resolve([qr('/pest/check/box/1F-01')]);
+  await nextTurn();
+  assert.deepEqual(s.pestPosts, []);
+  assert.deepEqual(s.destinations, []);
 });
 
 for (const selected of ['id', 'vi']) {

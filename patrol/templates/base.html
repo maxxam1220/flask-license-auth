@@ -12,7 +12,7 @@
 {% set issue_nav_label = '異常處理' if can_view_executor_issues else '異常追蹤' %}
 {% set ready_nav_href = url_for('ready') %}
 {% set workspace_home_active = request.endpoint == ('pest.home' if is_quality_auditor else 'dashboard') %}
-{% set scan_label = '掃描病媒設備' if is_quality_auditor else '掃描巡檢點' %}
+{% set scan_label = '掃描病媒設備' if is_quality_auditor or request.blueprint == 'pest' else '掃描巡檢點' %}
 {% set auditor_navigation = [
   ('pest.home', '病媒巡檢', 'circle-check', request.endpoint in ['pest.home', 'pest.check', 'pest.pending']),
   ('pest.history', '病媒檢查紀錄', 'list', request.endpoint == 'pest.history'),
@@ -27,7 +27,7 @@
 <!doctype html>
 <html lang="{{ ui_locale }}">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#102d39"><meta name="color-scheme" content="light"><title>{{ t(title|default('巡檢總覽')) }} · {{ t('巡點') }}</title><link rel="icon" type="image/x-icon" href="{{ url_for('static', filename='logo.ico') }}"><link rel="stylesheet" href="{{ url_for('static', filename='app.css', v='calendar-1') }}"><link rel="stylesheet" href="{{ url_for('static', filename='offline.css', v='photo-sync-1') }}"><script id="patrol-i18n" type="application/json">{{ client_i18n|tojson }}</script><script defer src="{{ url_for('static', filename='i18n.js') }}"></script><link rel="stylesheet" href="{{ url_for('static', filename='patrol-voice.css') }}"><script defer src="{{ url_for('static', filename='patrol-voice.js', v='ios-audio-2') }}"></script><link rel="stylesheet" href="{{ url_for('static', filename='checklist.css') }}"><script defer src="{{ url_for('static', filename='checklist.js') }}"></script><script defer src="{{ url_for('static', filename='app.js') }}"></script><script defer src="{{ url_for('static', filename='offline.js', v='weekday-groups-1') }}"></script>{% if not is_quality_auditor %}<script defer src="{{ url_for('static', filename='offline-update.js') }}"></script>{% endif %}{% if is_quality_auditor and request.blueprint != 'pest' %}<link rel="stylesheet" href="{{ url_for('static', filename='pest.css') }}">{% endif %}{% block head %}{% endblock %}<link rel="stylesheet" href="{{ url_for('static', filename='executor-locale.css', v='executor-issues-1') }}"></head>
-<body class="{% if simple_executor_ui %}simple-executor-ui {% if can_view_executor_issues and workspace_nav %}executor-issue-navigation {% endif %}{% endif %}{% if not workspace_nav %}guest-body{% endif %} {% block body_class %}{% endblock %}" data-offline-user="{{ current_user.id if current_user else '' }}" data-offline-version="{{ current_user.auth_version if current_user else '' }}" data-offline-workspace="{{ 'true' if workspace_nav and not is_quality_auditor else 'false' }}" data-offline-hydrating{% if can_access_pest %} data-pest-access{% endif %}{% if is_quality_auditor %} data-pest-only{% endif %}>
+<body class="{% if simple_executor_ui %}simple-executor-ui {% if can_view_executor_issues and workspace_nav %}executor-issue-navigation {% endif %}{% endif %}{% if not workspace_nav %}guest-body{% endif %} {% block body_class %}{% endblock %}" data-offline-user="{{ current_user.id if current_user else '' }}" data-offline-version="{{ current_user.auth_version if current_user else '' }}" data-offline-workspace="{{ 'true' if workspace_nav and not is_quality_auditor else 'false' }}" data-offline-hydrating{% if can_access_pest %} data-pest-access{% endif %}{% if request.blueprint == 'pest' %} data-pest-page{% endif %}{% if is_quality_auditor %} data-pest-only{% endif %}>
 <a class="skip-link" href="#main">{{ t('跳到主要內容') }}</a>
 {% if workspace_nav %}
 <aside class="sidebar" aria-label="{{ t('主要導覽') }}">
@@ -86,8 +86,13 @@
 </nav>{% endif %}
 <div id="page-feedback" class="sr-only" role="status" aria-live="polite"></div>
 {% if workspace_nav and can_scan %}
-{{ scanner_dialog(current_user.role == 'executor', pest_only=is_quality_auditor) }}
-<script defer src="{{ url_for('static', filename='patrol-scanner.js', v='qa-1' if is_quality_auditor else none) }}"></script>
+{% if can_access_pest %}
+<form method="post" action="{{ url_for('pest.scan') }}" data-pest-scan hidden>
+  {{ csrf() }}<input type="hidden" name="label">
+</form>
+{% endif %}
+{{ scanner_dialog(current_user.role == 'executor', pest_only=is_quality_auditor or request.blueprint == 'pest') }}
+<script defer src="{{ url_for('static', filename='patrol-scanner.js', v='pest-scan-2' if can_access_pest else none) }}"></script>
 {% endif %}
 <dialog id="confirm-dialog" class="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-message">
   <span class="confirm-dialog-icon">{{ icon('shield') }}</span>

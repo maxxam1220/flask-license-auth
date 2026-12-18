@@ -10,16 +10,16 @@
   <header class="page-heading">
     <div>
       <h1>{{ title }}</h1>
-      <p>{{ '本週尚未完成的設備，送出檢查後即從清單移除。' if pending_only else '使用上方 SCAN 掃碼，或依類別與樓層選擇設備填寫。' }}</p>
+      <p>到設備現場，使用上方 SCAN 掃描 QR 標籤，開啟檢查表。</p>
     </div>
   </header>
   <nav class="pest-actions" aria-label="病媒巡檢工具">
     {% if not pending_only %}
-      <a class="button button-primary" href="{{ url_for('pest.pending') }}">{{ icon('pin') }}待巡站點</a>
+      <a class="button button-primary" href="{{ url_for('pest.pending', _anchor='pest-points') }}">{{ icon('pin') }}待巡站點</a>
     {% endif %}
     <a class="button button-secondary" href="{{ url_for('pest.history') }}">{{ icon('list') }}檢查紀錄</a>
     {% if sheet_url %}<a class="button button-secondary" href="{{ sheet_url }}" target="_blank" rel="noopener noreferrer">{{ icon('grid') }}雲端資料</a>{% endif %}
-    {% if can_manage %}<a class="button button-secondary" href="{{ url_for('pest.labels') }}">{{ icon('print') }}列印 QR 標籤</a>{% endif %}
+    {% if is_patrol_admin %}<a class="button button-secondary" href="{{ url_for('pest.labels') }}">{{ icon('print') }}列印 QR 標籤</a>{% endif %}
   </nav>
   <section class="pest-panel pest-week" aria-labelledby="pest-progress">
     <header>
@@ -28,34 +28,50 @@
     </header>
     <p class="pest-week-total">已巡 <strong>{{ completed }} / {{ total }}</strong> 站 · 待巡 <strong>{{ total - completed }}</strong> 站</p>
     <progress value="{{ completed }}" max="{{ total }}" aria-label="全站已巡 {{ completed }} 站，共 {{ total }} 站"></progress>
-    <dl class="pest-kind-progress">
+    {% if selected_kind or selected_floor %}<dl class="pest-kind-progress">
       {% for key, label in kinds.items() %}
         <div>
           <dt>{{ label }}</dt>
           <dd>已巡 {{ done_by_kind[key] }} / {{ totals_by_kind[key] }} 站 · 待巡 {{ totals_by_kind[key] - done_by_kind[key] }} 站</dd>
         </div>
       {% endfor %}
-    </dl>
+    </dl>{% endif %}
   </section>
-  <section class="pest-panel" aria-labelledby="pest-points">
-    <h2 class="pest-section-title" id="pest-points">{{ '本週待巡設備' if pending_only else '全部設備' }}</h2>
-    {{ device_filters(url_for('pest.pending' if pending_only else 'pest.home'), kinds, floors, selected_kind, selected_floor) }}
+  <section class="pest-panel pest-stations" id="pest-points" aria-labelledby="pest-points-title" tabindex="-1">
+    <div class="pest-directory-heading">
+      <h2 id="pest-points-title">全部設備</h2>
+      <div class="pest-legend" aria-label="本週巡檢狀態圖例">
+        <span><span class="pest-mark pest-mark-done">{{ icon('check') }}</span>已巡</span>
+        <span><span class="pest-mark pest-mark-pending">{{ icon('close') }}</span>待巡</span>
+      </div>
+    </div>
+    {{ device_filters(url_for('pest.pending' if pending_only else 'pest.home', _anchor='pest-points'), kinds, floors, selected_kind, selected_floor) }}
     <div class="pest-devices">
       {% for key, label in kinds.items() %}
         {% set group = points|selectattr('kind', 'equalto', key)|list %}
         {% if group %}
-          <details class="pest-group"{% if selected_kind or selected_floor or pending_only %} open{% endif %}>
-            <summary>{{ label }}<small>{{ group|length }} 處</small></summary>
+          {% set count = namespace(done=0) %}
+          {% for point in group if (point.kind, point.code) in completed_points %}{% set count.done = count.done + 1 %}{% endfor %}
+          <details class="pest-group">
+            <summary>
+              <span class="pest-group-heading"><strong>{{ label }}</strong><small>已巡 {{ count.done }} / {{ group|length }} 站 · 待巡 {{ group|length - count.done }} 站</small></span>
+              {{ icon('down', 'pest-group-chevron') }}
+            </summary>
             <ul class="pest-device-grid" aria-label="{{ label }}">
               {% for point in group %}
-                <li><a href="{{ url_for('pest.check', kind=point.kind, code=point.code) }}" aria-label="填寫{{ label }} {{ point.code }}">{{ point.code }}{{ icon('arrow') }}</a></li>
+                {% set done = (point.kind, point.code) in completed_points %}
+                <li class="pest-station pest-station-{{ 'done' if done else 'pending' }}">
+                  <span class="pest-station-code">{{ point.code }}</span>
+                  <span class="pest-mark pest-mark-{{ 'done' if done else 'pending' }}">{{ icon('check' if done else 'close') }}</span>
+                  <span class="sr-only">{{ '已巡' if done else '待巡' }}</span>
+                </li>
               {% endfor %}
             </ul>
           </details>
         {% endif %}
       {% endfor %}
       {% if not points %}
-        <p class="pest-help">{{ '本週所有站點皆已完成。' if pending_only and completed == total else '此範圍目前沒有待巡站點。' if pending_only else '此類別與樓層沒有設備。' }}</p>
+        <p class="pest-help">此類別與樓層沒有設備。</p>
       {% endif %}
     </div>
   </section>

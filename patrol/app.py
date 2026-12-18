@@ -53,7 +53,6 @@ from production import bp as production_bp
 from production_models import ProductionRun
 from production_sheet_sync import configure_sheet_sync
 from pest import bp as pest_bp, can_access_pest
-from pest_catalog import POINTS as PEST_POINTS
 from pest_sync import configure_pest_sync
 from daily_rounds import daily2_anytime, next_daily2_slot
 from patrol_calendar import FIXED_FREQUENCIES, scheduled_weekdays, is_fixed_schedule_day, is_excluded_day, obligation_required, has_calendar_year, CALENDAR_COVERAGE_END
@@ -65,7 +64,6 @@ from issues import (IssueActionError, append_resolution_photos, can_resolve_issu
 TAIPEI = ZoneInfo("Asia/Taipei")
 DEVICE_COOKIE = "patrol_device"
 QR_RETURN_PATH = re.compile(r"/c/([A-Za-z0-9_-]{1,100})")
-PEST_RETURN_PATH = re.compile(r"/pest/check/(box|lamp|bait)/([A-Z0-9]+-[0-9]{2})")
 PASSWORD_MIN_LENGTH = 6
 PASSWORD_MAX_LENGTH = 256
 UI_LANGUAGES = {"zh-Hant": "繁體中文", "id": "Bahasa Indonesia（印尼文）", "vi": "Tiếng Việt（越南文）"}
@@ -616,8 +614,8 @@ def create_app(config=None):
         args = request.view_args or {}
         if request.endpoint in ("confirm_checkin", "checkin"):
             return url_for("checkin", token=args["token"])
-        if request.endpoint == "pest.check":
-            return url_for("pest.check", kind=args["kind"], code=args["code"])
+        if request.endpoint in ("pest.check", "pest.scan"):
+            return url_for("pest.home")
         if request.endpoint in ("resolve_issue", "reopen_issue"):
             # This remains an encoded query value on a fixed local detail URL.
             # It is normalized with the authenticated role after sign-in.
@@ -627,7 +625,7 @@ def create_app(config=None):
             # Preserve the scanned QR through sign-in. The authenticated GET
             # rechecks point availability and category before showing the link.
             destination = request.form.get("next", "")
-            return devices_url(destination if QR_RETURN_PATH.fullmatch(destination) or PEST_RETURN_PATH.fullmatch(destination) else "")
+            return devices_url(destination if QR_RETURN_PATH.fullmatch(destination) else "")
         if request.endpoint in ("change_password", "production_change_password"):
             return url_for(account_endpoint("change_password"), next=safe_next(request.form.get("next")))
         destinations = {"create_point": "points", "update_point": "points", "rotate_point_qr": "points",
@@ -813,10 +811,6 @@ def create_app(config=None):
         value = request.form.get("next") if request.method == "POST" else request.args.get("next")
         if value is None:
             value = session.get("after_binding", "")
-        pest_match = PEST_RETURN_PATH.fullmatch(value or "")
-        if pest_match and can_access_pest(g.user) and pest_match.groups() in PEST_POINTS:
-            session["after_binding"] = value
-            return value
         match = QR_RETURN_PATH.fullmatch(value or "")
         point = db.session.scalar(select(Point).where(Point.qr_token == match.group(1))) if match else None
         if (point and point.deleted_at is None and can_access_point(g.user, point)

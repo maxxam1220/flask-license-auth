@@ -19,7 +19,64 @@
 }
 .pest-kind-progress dt { font-weight: 700; }
 .pest-kind-progress dd { color: var(--muted); font-variant-numeric: tabular-nums; }
+.pest-stations { scroll-margin-top: 5.25rem; }
+.pest-directory-heading,
+.pest-legend,
+.pest-legend > span,
+.pest-group summary,
+.pest-group-heading,
+.pest-station { display: flex; align-items: center; }
+.pest-directory-heading {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .6rem 1.25rem;
+  margin-bottom: 1rem;
+}
+.pest-legend { gap: .85rem; color: var(--ink); font-size: .9rem; }
+.pest-legend > span { gap: .3rem; }
+.pest-mark {
+  width: 1.5rem;
+  height: 1.5rem;
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  border-radius: 50%;
+}
+.pest-mark .icon { width: 1rem; height: 1rem; stroke-width: 2.4; }
+.pest-mark-done { background: #e3f3e9; color: #267547; }
+.pest-mark-pending { background: #fbeaea; color: #b35860; }
+.pest-group { border-top: 1px solid var(--line); }
+.pest-group summary {
+  justify-content: space-between;
+  gap: .75rem;
+  min-height: 48px;
+  padding-block: .75rem;
+  list-style: none;
+  cursor: pointer;
+}
+.pest-group summary::-webkit-details-marker { display: none; }
+.pest-group-heading { flex-wrap: wrap; gap: .2rem 1rem; }
+.pest-group-heading small { color: var(--muted); font-variant-numeric: tabular-nums; }
+.pest-group-chevron { width: 1rem; height: 1rem; color: var(--muted); }
+.pest-group[open] .pest-group-chevron { transform: rotate(180deg); }
+.pest-device-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 7.6rem), 1fr));
+  gap: .35rem .75rem;
+  margin: 0 0 1rem;
+  padding: 0;
+  list-style: none;
+}
+.pest-station {
+  justify-content: space-between;
+  gap: .4rem;
+  padding: .45rem .55rem;
+  background: var(--paper);
+  border-radius: 4px;
+}
+.pest-station-code { font-weight: 600; font-variant-numeric: tabular-nums; }
 @media (max-width: 520px) {
+  .pest-group-heading { display: grid; gap: .15rem; }
   .pest-week header p { font-size: .85rem; }
   .pest-week-total { margin-top: .65rem; }
   .pest-kind-progress { grid-template-columns: minmax(0, 1fr); gap: .45rem; margin-top: .7rem; }

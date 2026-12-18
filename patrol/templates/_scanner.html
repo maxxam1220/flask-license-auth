@@ -30,7 +30,7 @@
         <button class="button button-danger" type="button" data-qr-discard>{% if executor %}<span lang="en" data-legacy-english>Discard and go</span>{% endif %}<span data-i18n="{{ discard }}">{{ t(discard) }}</span></button>
       </div>
       {{ voice_controls() }}
-      <p class="scanner-fallback"><span data-i18n="也可關閉此視窗，改用手機內建相機掃描標籤。">{{ t('也可關閉此視窗，改用手機內建相機掃描標籤。') }}</span></p>
+      {% if not pest_only %}<p class="scanner-fallback"><span data-i18n="也可關閉此視窗，改用手機內建相機掃描標籤。">{{ t('也可關閉此視窗，改用手機內建相機掃描標籤。') }}</span></p>{% endif %}
     </div>
   </div>
 </dialog>

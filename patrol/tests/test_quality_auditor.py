@@ -10,7 +10,7 @@ from pest_models import PestRecord
 from test_app import PASSWORD, application, approve_browser, login, record, seeded
 from test_classification_management import form_revision
 from test_general_manager_role import assign
-from test_pest import form, jpeg
+from test_pest import form, jpeg, scan, scanned_form
 
 
 CHECK = "/pest/check/box/1F-01"
@@ -55,15 +55,17 @@ def test_admin_creates_auditor_first_password_then_original_qr_and_phone_binding
     new = PASSWORD + "-qa"
     assert staff.post("/change-password", data={"current_password": PASSWORD, "new_password": new,
                                                "confirm_password": new}).location == CHECK
-    binding_url = urlsplit(staff.get(CHECK).location)
-    assert binding_url.path == "/devices" and parse_qs(binding_url.query)["next"] == [CHECK]
+    assert staff.get(CHECK).location == "/pest"
+    unbound = staff.post("/pest/scan", data={"label": CHECK})
+    assert unbound.status_code == 303 and urlsplit(unbound.location).path == "/devices"
     assert staff.post(CHECK, data=form()).status_code == 403
-    assert staff.post("/devices/request", data={"label": "稽核員手機", "next": CHECK}).status_code == 302
+    assert staff.post("/devices/request", data={"label": "稽核員手機"}).status_code == 302
     binding = db.session.scalars(db.select(DeviceBinding).where(DeviceBinding.user_id == user.id)).one()
     assert binding.status == "pending"
     assert admin.post(f"/admin/devices/{binding.id}/approve").status_code == 302
-    assert CHECK in Links(staff.get("/devices").text).targets
-    assert staff.get(CHECK).status_code == 200
+    assert CHECK not in Links(staff.get("/devices").text).targets
+    assert staff.get(CHECK).location == "/pest"
+    assert 'name="submission_id"' in scan(staff, CHECK).text
     other_phone = approve_browser(admin, seeded["manager"])
     assert staff.post(f"/devices/{other_phone.id}/revoke", data={"reviewed_status": "approved"}).status_code == 403
     assert other_phone.status == "approved"
@@ -113,7 +115,7 @@ def test_role_reassignment_blocks_previously_owned_patrol_data_and_invalidates_s
     assert staff.get("/dashboard").status_code == 200 and staff.get(CHECK).status_code == 403
 
 
-def test_admin_and_auditor_can_review_all_pest_records_photos_and_labels(application, seeded):
+def test_admin_and_auditor_review_records_and_photos_but_only_admin_can_print_labels(application, seeded):
     admin, staff = application.test_client(), application.test_client()
     login(admin, "manager")
     approve_browser(admin, seeded["manager"])
@@ -124,16 +126,21 @@ def test_admin_and_auditor_can_review_all_pest_records_photos_and_labels(applica
                                                 "next": "/production/history"}).location == "/pest"
     approve_browser(staff, user)
     for client, note in [(admin, "系統管理員檢查紀錄"), (staff, "稽核員檢查紀錄")]:
-        assert client.post(CHECK, data=form(note=note, photos=jpeg())).status_code == 303
+        assert client.post(CHECK, data=scanned_form(client, CHECK, note=note, photos=jpeg())).status_code == 303
     records = db.session.scalars(db.select(PestRecord)).all()
     assert len(records) == 2
+    assert admin.get("/pest/labels?kind=box&floor=4MF").status_code == 200
+    assert admin.get("/pest/qr/box/1F-01.png").mimetype == "image/png"
+    assert staff.get("/pest/labels?kind=box&floor=4MF").status_code == 403
+    assert staff.get("/pest/qr/box/1F-01.png").status_code == 403
     for viewer in (admin, staff):
-        assert viewer.get("/pest/labels?kind=box&floor=4MF").status_code == 200
-        assert viewer.get("/pest/qr/box/1F-01.png").mimetype == "image/png"
         for row in records:
             assert row.note in viewer.get(f"/pest/history?record={row.id}").text
             assert viewer.get(f"/pest/photos/{row.photos[0].id}").data.startswith(b"\xff\xd8\xff")
-    assert {'/pest', '/pest/pending', '/pest/history', '/pest/labels', '/devices', '/change-password', '/logout'} <= assert_pest_navigation(staff.get("/pest"))
+    paths = assert_pest_navigation(staff.get("/pest"))
+    assert {'/pest', '/pest/pending', '/pest/history', '/devices', '/change-password', '/logout'} <= paths
+    assert '/pest/labels' not in paths and '/pest/labels' in Links(admin.get("/pest").text).targets
+    scan(staff, CHECK)
     for path in ("/devices", "/change-password", "/pest", "/pest/pending", "/pest/history", CHECK):
         page = staff.get(path)
         assert page.status_code == 200 and "camera=(self)" in page.headers["Permissions-Policy"]
@@ -161,4 +168,5 @@ def test_other_roles_lose_all_pest_endpoints_and_navigation(application, seeded,
     for path in ("/pest", "/pest/pending", CHECK, "/pest/history", "/pest/photos/1", "/pest/labels", "/pest/qr/box/1F-01.png"):
         assert staff.get(path).status_code == 403, (role, path)
     assert staff.post(CHECK, data=form()).status_code == 403
+    assert staff.post("/pest/scan", data={"label": CHECK}).status_code == 403
     assert db.session.scalar(db.select(db.func.count(PestRecord.id))) == 0

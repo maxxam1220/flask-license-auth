@@ -29,7 +29,7 @@
           <article class="pest-label pest-label-{{ point.kind }}">
             <div>
               <strong>{{ kinds[point.kind] }}</strong><span>檢查卡</span>
-              <a href="{{ url_for('pest.check', kind=point.kind, code=point.code) }}">{{ point.code }}</a>
+              <span class="pest-label-code">{{ point.code }}</span>
             </div>
             <img width="160" height="160" src="{{ qr_images[(point.kind, point.code)] }}" alt="{{ kinds[point.kind] }} {{ point.code }} QR Code">
           </article>

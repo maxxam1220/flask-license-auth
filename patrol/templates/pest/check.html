@@ -3,7 +3,9 @@
 {% block pest_content %}
   <a class="back-link" href="{{ url_for('pest.home') }}">{{ icon('back') }}病媒巡檢</a>
   <header class="page-heading">
-    <div><h1>{{ point.label }} {{ point.code }}</h1><p>{{ point.location }} · 檢查員 {{ current_user.display_name }}</p></div>
+    <div><h1>{{ point.label }} {{ point.code }}</h1><p>{{ point.location }} · 檢查員 {{ current_user.display_name }}</p>
+      <p>掃碼後 {{ scan_minutes }} 分鐘內可送出一次。逾時請重新掃碼。</p>
+    </div>
   </header>
   <form method="post" class="pest-form pest-panel" enctype="multipart/form-data">
     {{ csrf() }}

@@ -1,10 +1,11 @@
-/* Scan locally. A successful read only opens the existing confirmation page. */
+/* Scan locally. Pest labels are exchanged for a form through the site's scan endpoint. */
 (() => {
   const t = source => window.PatrolI18n?.t(source) ?? source;
   const starts = document.querySelectorAll('[data-qr-start]');
   const dialog = document.querySelector('[data-qr-dialog]');
   if (!starts.length || !dialog) return;
   const pestOnly = document.body.getAttribute('data-pest-only') !== null;
+  const pestPage = pestOnly || document.body.getAttribute('data-pest-page') !== null;
 
   const video = dialog.querySelector('[data-qr-video]');
   const status = dialog.querySelector('[data-qr-status-zh]') || dialog.querySelector('[data-qr-status]');
@@ -171,6 +172,8 @@
     // Failed check-ins and issue actions can return populated fields as HTML defaults.
     if (field.name === 'note') return Boolean(field.value);
     if (field.name === 'is_abnormal') return field.checked;
+    // A failed pest submission restores each selected answer as a checked HTML default.
+    if (field.type === 'radio' && form.classList?.contains('pest-form')) return field.checked;
     if (field.type === 'checkbox' || field.type === 'radio') return field.checked !== field.defaultChecked;
     if (field.type === 'select-one') {
       const options = Array.from(field.options);
@@ -190,11 +193,32 @@
   }
 
   async function navigateToPoint(path, discardDraft = false) {
+    if (path.startsWith('/pest/')) {
+      const form = document.querySelector('form[data-pest-scan]');
+      const label = form?.elements.namedItem('label');
+      try {
+        if (!label || form.method.toLowerCase() !== 'post' || form.action !== location.origin + '/pest/scan') {
+          throw new Error('scan form unavailable');
+        }
+        label.value = path;
+        if (typeof form.requestSubmit === 'function') form.requestSubmit();
+        else form.submit();
+        if (discardDraft) window.PatrolOffline?.allowNavigation?.();
+        dismiss();
+      } catch {
+        stopCamera();
+        clearDestination();
+        message('請重新整理頁面，再用上方 SCAN 掃描病媒設備。', 'Refresh this page, then use SCAN to scan the equipment label.');
+        close.focus();
+      }
+      return;
+    }
+    dismiss();
     // The offline helper may route to the generic shell; never follow another origin.
     const navigationGeneration = generation;
     const stillCurrent = () => generation === navigationGeneration && !isOpen() && !document.hidden;
     try {
-      const route = path.startsWith('/pest/') ? null : window.PatrolOffline?.route;
+      const route = window.PatrolOffline?.route;
       const destination = typeof route === 'function' ? await route(path) : path;
       if (!stillCurrent()) return;
       const url = new URL(destination || path, location.origin);
@@ -263,10 +287,11 @@
       return;
     }
     if (!navigator.mediaDevices?.getUserMedia) {
-      message(pestOnly ? '此瀏覽器無法開啟相機。請用手機內建相機掃描病媒設備 QR Code。' : '此瀏覽器無法開啟相機。請用手機內建相機掃描巡檢點 QR Code。', 'Use your phone’s Camera app to scan.');
+      message(pestPage ? '此瀏覽器無法開啟相機。請改用支援相機的瀏覽器登入，再點選上方 SCAN。' : '此瀏覽器無法開啟相機。請用手機內建相機掃描巡檢點 QR Code。',
+        pestPage ? 'Use a browser with camera access and tap SCAN.' : 'Use your phone’s Camera app to scan.');
       return;
     }
-    message(pestOnly ? '請允許此網站使用相機。' : '請允許使用相機，並將鏡頭對準巡檢點 QR Code。', 'Tap Allow to use the camera.');
+    message(pestPage ? '請允許此網站使用相機。' : '請允許使用相機，並將鏡頭對準巡檢點 QR Code。', 'Tap Allow to use the camera.');
     try {
       const acquired = await navigator.mediaDevices.getUserMedia({
         audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }
@@ -284,7 +309,7 @@
     } catch (error) {
       const denied = error.name === 'NotAllowedError' || error.name === 'SecurityError';
       if (denied) {
-        failed(run, '相機使用權限未開啟。請在瀏覽器設定中允許使用相機後重試，或改用手機內建相機掃描。',
+        failed(run, pestPage ? '相機使用權限未開啟。請在瀏覽器設定中允許使用相機後重試。' : '相機使用權限未開啟。請在瀏覽器設定中允許使用相機後重試，或改用手機內建相機掃描。',
           'Allow camera access in your browser settings, then tap Retry.');
       } else {
         failed(run, '無法開啟相機。請確認裝置有相機，並關閉其他使用相機的程式後重試。',
@@ -296,7 +321,7 @@
     let detector = await nativeDetector();
     if (!active(run)) return;
     let fallback;
-    message(pestOnly ? '請對準病媒設備 QR Code，掃描後填寫檢查表。' : '請對準一張巡檢點 QR Code，掃到後會開啟打卡確認頁。', 'Point the camera at one QR code.');
+    message(pestPage ? '請對準病媒設備 QR Code，掃描後填寫檢查表。' : '請對準一張巡檢點 QR Code，掃到後會開啟打卡確認頁。', 'Point the camera at one QR code.');
     async function scan() {
       if (!active(run)) return;
       try {
@@ -328,10 +353,10 @@
                 discard.hidden = samePoint;
                 draftActions.hidden = false;
                 if (samePoint) {
-                  message(pestOnly ? '已開啟這份設備檢查表，請返回繼續填寫。' : '這是正在填寫的同一個點位，請返回表單繼續打卡。', 'This point is already open. Keep editing to finish your check-in.');
+                  message(path.startsWith('/pest/') ? '已開啟這份設備檢查表，請返回繼續填寫。' : '這是正在填寫的同一個點位，請返回表單繼續打卡。', 'This point is already open. Keep editing to finish your check-in.');
                 } else {
                   pendingPath = path;
-                  message(pestOnly ? '已掃到病媒設備。前往新設備會放棄目前尚未送出的內容。' : '已掃到巡檢點。目前頁面有尚未送出的內容，前往巡檢點會放棄這些內容。',
+                  message(path.startsWith('/pest/') ? '已掃到病媒設備。前往新設備會放棄目前尚未送出的內容。' : '已掃到巡檢點。目前頁面有尚未送出的內容，前往巡檢點會放棄這些內容。',
                     'Leave this page and discard your changes?');
                 }
                 keep.focus();
@@ -341,7 +366,6 @@
               }
               return;
             }
-            dismiss();
             await navigateToPoint(path);
             return;
           }
@@ -349,7 +373,7 @@
           else if (values.length) message(pestOnly ? '請掃描本站的病媒設備 QR Code。' : '這張 QR Code 不是本站的巡檢點，請對準現場的巡檢點 QR Code。', 'Wrong QR code. Scan a patrol point.');
         }
       } catch {
-        failed(run, pestOnly ? '無法讀取相機畫面，請重新開啟相機。' : '無法讀取相機畫面。請重試，或用手機內建相機掃描巡檢點 QR Code。', 'Cannot read the camera. Tap Retry.');
+        failed(run, pestPage ? '無法讀取相機畫面，請重新開啟相機。' : '無法讀取相機畫面。請重試，或用手機內建相機掃描巡檢點 QR Code。', 'Cannot read the camera. Tap Retry.');
         return;
       }
       if (active(run)) timer = setTimeout(scan, 200);
@@ -372,7 +396,6 @@
   discard?.addEventListener('click', async () => {
     if (!pendingPath || !isOpen() || document.hidden) return;
     const path = pendingPath;
-    dismiss();
     await navigateToPoint(path, true);
   });
   dialog.addEventListener('cancel', event => { event.preventDefault(); dismiss(); });
