@@ -16,6 +16,7 @@ ACCOUNT_CHOICES = {
     "general": AccountChoice("總務巡檢員", "inspector", "general"),
     "general_manager": AccountChoice("總務管理員", "inspector", "general", True),
     "engineering": AccountChoice("工務巡檢員", "inspector", "general", False, True),
+    "quality_auditor": AccountChoice("品管稽核員", "quality_auditor", None),
     "production_worker": AccountChoice("製造報工員", "production_worker", None),
     "admin": AccountChoice("系統管理員", "admin", None),
 }
@@ -25,6 +26,10 @@ _CHOICE_KEYS = {(c.role, c.category, c.manager_title, c.engineering_title): key 
 
 def is_production_worker(user):
     return bool(user and user.role == "production_worker")
+
+
+def is_quality_auditor(user):
+    return bool(user and user.role == "quality_auditor")
 
 
 def account_role_choice(account):

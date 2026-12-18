@@ -1,4 +1,5 @@
 """Device-scoped online check cards, independent of regular patrol attendance."""
+from datetime import datetime, timedelta, timezone
 import io
 import re
 from urllib.parse import parse_qs, urlsplit
@@ -11,16 +12,19 @@ from sqlalchemy import func, select
 from werkzeug.datastructures import MultiDict
 
 import pest
+from account_roles import ACCOUNT_CHOICES
 from models import DeviceBinding, Inspection, db
 from pest_catalog import KINDS, POINTS, QUESTIONS_BY_KIND
 from pest_models import PestPhoto, PestRecord
-from test_app import actors_only, application, approve_browser, login
+from test_app import actors_only, application, approve_browser, login, rendered_contexts
 
 
 @pytest.fixture
-def general(application, actors_only):
+def auditors(application, actors_only):
+    choice = ACCOUNT_CHOICES["quality_auditor"]
     for username in ("inspector", "colleague"):
-        actors_only[username].patrol_category = "general"
+        user = actors_only[username]
+        user.role, user.patrol_category = choice.role, choice.category
     db.session.commit()
     return actors_only
 
@@ -52,7 +56,7 @@ def test_catalog_distinct_equipment_codes_and_source_locations():
     assert QUESTIONS_BY_KIND["box"] == QUESTIONS_BY_KIND["bait"]
 
 
-def test_check_preserves_scan_across_login_and_requires_approved_device(application, general):
+def test_check_preserves_scan_across_login_and_requires_approved_device(application, auditors):
     client = application.test_client()
     path = "/pest/check/box/1F-01"
     login_page = urlsplit(client.get(path).location)
@@ -64,7 +68,7 @@ def test_check_preserves_scan_across_login_and_requires_approved_device(applicat
     assert client.post(path, data=form()).status_code == 403
     pending_page = client.post("/devices/request", data={"label": "病媒手機", "next": path}, follow_redirects=True)
     assert pending_page.status_code == 200 and "綁定申請已送出" in pending_page.text
-    device = db.session.scalar(select(DeviceBinding).where(DeviceBinding.user_id == general["inspector"].id))
+    device = db.session.scalar(select(DeviceBinding).where(DeviceBinding.user_id == auditors["inspector"].id))
     assert device.status == "pending"
     admin = application.test_client()
     login(admin, "manager")
@@ -81,10 +85,10 @@ def test_check_preserves_scan_across_login_and_requires_approved_device(applicat
     assert client.get("/pest?kind=box&floor=B1").text.count('aria-label="填寫捕鼠盒') == 2
 
 
-def test_validation_retry_and_personal_photos(application, general, monkeypatch):
+def test_validation_retry_and_shared_auditor_photos(application, auditors, monkeypatch):
     client = application.test_client()
     login(client)
-    approve_browser(client, general["inspector"])
+    approve_browser(client, auditors["inspector"])
     path = "/pest/check/lamp/1F-01"
     ticket = re.search(r'name="submission_id" value="([^"]+)"', client.get(path).text)[1]
     fields = form(submission_id=ticket)
@@ -103,28 +107,24 @@ def test_validation_retry_and_personal_photos(application, general, monkeypatch)
     assert notified == [True]
     record = db.session.scalars(select(PestRecord)).one()
     assert record.kind == "lamp" and record.code == "1F-01" and record.location == "1F"
-    assert record.answers == [True, False, True, False] and record.inspector == general["inspector"].display_name
+    assert record.answers == [True, False, True, False] and record.inspector == auditors["inspector"].display_name
     assert count(Inspection) == 0
     photo_id = record.photos[0].id
     photo_path = f"/pest/photos/{photo_id}"
     assert client.get(photo_path).data.startswith(b"\xff\xd8\xff")
-    assert client.get(posted.location).status_code == 200
+    assert 'href="/pest/pending"' in client.get(posted.location).text
     colleague = application.test_client()
     login(colleague, "colleague")
-    assert colleague.get(photo_path).status_code == 404
-    assert colleague.get(posted.location).status_code == 404
-    assert record.note not in colleague.get("/pest/history").text
+    assert record.note in colleague.get("/pest/history").text
     assert client.post("/pest/check/box/1F-01", data=fields).status_code == 409
-    general["colleague"].general_manager_title = True
-    db.session.commit()
     assert colleague.get(photo_path).status_code == 200
     assert record.note in colleague.get(posted.location).text
 
 
-def test_quota_while_photos_wait_for_sync_and_text_only(application, general, monkeypatch):
+def test_quota_while_photos_wait_for_sync_and_text_only(application, auditors, monkeypatch):
     client = application.test_client()
     login(client)
-    approve_browser(client, general["inspector"])
+    approve_browser(client, auditors["inspector"])
     monkeypatch.setattr(pest, "STAGING_LIMIT", 1)
     assert client.post("/pest/check/bait/1F-33", data=form(photos=jpeg())).status_code == 503
     assert count(PestRecord) == 0 and count(PestPhoto) == 0
@@ -141,11 +141,12 @@ def test_quota_while_photos_wait_for_sync_and_text_only(application, general, mo
     assert client.post("/pest/check/bait/1F-33", data=form(photos=jpeg())).status_code == 303
 
 
-def test_print_labels_scope_and_filters(application, general):
+def test_print_labels_scope_and_filters(application, auditors):
     client = application.test_client()
     login(client)
-    assert client.get("/pest/labels").status_code == 403
-    assert client.get("/pest/qr/box/1F-01.png").status_code == 403
+    assert client.get("/pest/labels?kind=bait&floor=4F").status_code == 200
+    assert client.get("/pest/qr/box/1F-01.png").status_code == 200
+    assert application.config["PEST_SHEET_URL"] in client.get("/pest").text
     admin = application.test_client()
     login(admin, "manager")
     page = admin.get("/pest/labels?kind=lamp&floor=4F")
@@ -159,9 +160,74 @@ def test_print_labels_scope_and_filters(application, general):
     actual = Image.open(io.BytesIO(image.data)).convert("L")
     assert actual.size == expected.size
     assert ImageChops.difference(actual, expected.convert("L")).getbbox() is None
-    approve_browser(admin, general["manager"])
+    approve_browser(admin, auditors["manager"])
     assert admin.post("/pest/check/box/4MF-01", data=form()).status_code == 303
-    general["inspector"].engineering_inspector_title = True
+
+
+def station_view(client, application, path):
+    with rendered_contexts(application) as rendered:
+        response = client.get(path)
+    assert response.status_code == 200
+    return rendered[-1][1], response.text
+
+
+def test_weekly_progress_shared_by_point_across_users_and_taipei_week_boundary(application, auditors, monkeypatch):
+    # Taipei Monday 2026-12-07 00:00 and Sunday 2026-12-13 23:59:59.999999.
+    start = datetime(2026, 12, 6, 16, tzinfo=timezone.utc)
+    end = start + timedelta(days=7)
+    tick = timedelta(microseconds=1)
+    first, second = application.test_client(), application.test_client()
+    login(first)
+    login(second, "colleague")
+    approve_browser(first, auditors["inspector"])
+    approve_browser(second, auditors["colleague"])
+
+    def inspect(who, path, when):
+        monkeypatch.setitem(application.extensions, "pest_now_utc", lambda: when)
+        assert who.post("/pest/check/" + path, data=form()).status_code == 303
+
+    inspect(first, "box/1F-02", start - tick)
+    inspect(first, "box/1F-01", start)
+    inspect(second, "box/1F-01", start + tick)
+    inspect(second, "lamp/1F-01", end - tick)
+    assert count(PestRecord) == 4
+    assert db.session.scalar(select(func.count()).select_from(PestRecord).where(PestRecord.synced_at.is_(None))) == 4
+    home, home_text = station_view(second, application, "/pest")
+    assert home["monday"].isoformat() == "2026-12-07" and home["sunday"].isoformat() == "2026-12-13"
+    assert home["completed"] == 2 and home["total"] == 108
+    assert len(home["points"]) == 108 and home["done_by_kind"] == {"box": 1, "lamp": 1}
+    assert "2026/12/07" in home_text and "2026/12/13" in home_text and 'href="/pest/pending"' in home_text
+    assert "已巡 1 / 51 站 · 待巡 50 站" in home_text
+    assert "已巡 1 / 24 站 · 待巡 23 站" in home_text
+    assert "已巡 0 / 33 站 · 待巡 33 站" in home_text
+    assert 'href="/pest/check/box/1F-01"' in home_text
+    pending, pending_text = station_view(first, application, "/pest/pending")
+    assert len(pending["points"]) == 106 and pending["completed"] == 2
+    assert 'href="/pest/check/bait/1F-01"' in pending_text
+    assert 'href="/pest/check/box/1F-01"' not in pending_text and 'href="/pest/check/lamp/1F-01"' not in pending_text
+    filtered, _ = station_view(second, application, "/pest/pending?kind=box&floor=1F")
+    assert filtered["completed"] == 2 and filtered["total"] == 108
+    assert [p.code for p in filtered["points"]] == [f"1F-{number:02d}" for number in range(2, 15)]
+    # A new inspection at the next Monday midnight counts only in that new week.
+    monkeypatch.setitem(application.extensions, "pest_now_utc", lambda: end)
+    new_week, _ = station_view(first, application, "/pest/pending")
+    assert new_week["completed"] == 0 and len(new_week["points"]) == 108
+    inspect(second, "bait/1F-01", end)
+    following, _ = station_view(second, application, "/pest/pending")
+    assert following["done_by_kind"] == {"bait": 1} and len(following["points"]) == 107
+
+
+def test_all_stations_complete_including_checks_from_previous_roles(application, actors_only):
+    legacy = actors_only["inspector"]
+    instant = application.extensions["pest_now_utc"]().replace(tzinfo=None)
+    db.session.add_all(PestRecord(submission_id=str(uuid4()), kind=p.kind, code=p.code, location=p.location,
+                                  user_id=legacy.id, inspector=legacy.display_name, answers=[True] * 4,
+                                  created_at=instant) for p in POINTS.values())
     db.session.commit()
-    for url in ("/pest", "/pest/check/lamp/1F-01", "/pest/history", "/pest/photos/1"):
-        assert client.get(url).status_code == 403
+    client = application.test_client()
+    login(client, "manager")
+    summary, message = station_view(client, application, "/pest/pending")
+    assert summary["completed"] == 108 and not summary["points"] and "本週所有站點皆已完成" in message
+    assert 'href="/pest/check/' not in message
+    all_points, _ = station_view(client, application, "/pest")
+    assert len(all_points["points"]) == 108

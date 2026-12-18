@@ -19,7 +19,10 @@
   <a class="back-link" href="{{ url_for('pest.home') }}">{{ icon('back') }}病媒巡檢</a>
   <header class="page-heading">
     <div><h1>病媒檢查紀錄</h1>
-      {% if focus_id %}<a class="text-link" href="{{ url_for('pest.history') }}">查看全部紀錄{{ icon('arrow') }}</a>
+      {% if focus_id %}<nav class="pest-actions" aria-label="檢查紀錄操作">
+        <a class="button button-primary" href="{{ url_for('pest.pending') }}">{{ icon('pin') }}待巡站點</a>
+        <a class="text-link" href="{{ url_for('pest.history') }}">查看全部紀錄{{ icon('arrow') }}</a>
+      </nav>
       {% else %}<p>共 {{ pagination.total }} 筆</p>{% endif %}
     </div>
     {% if sheet_url %}<a class="button button-secondary" href="{{ sheet_url }}" target="_blank" rel="noopener noreferrer">{{ icon('grid') }}雲端資料</a>{% endif %}

@@ -1,5 +1,7 @@
 """Online pest inspections, with a stable QR and check card per piece of equipment."""
 import base64
+from collections import Counter
+from datetime import datetime, time, timedelta, timezone
 from functools import lru_cache
 import io
 from uuid import UUID, uuid4
@@ -12,7 +14,8 @@ from sqlalchemy.orm import selectinload
 
 from account_roles import account_role_choice
 from images import PhotoValidationError, process_uploads
-from models import db, utcnow
+from missed import period_bounds
+from models import TAIPEI, db
 from pest_catalog import KINDS, POINTS, QUESTIONS_BY_KIND
 from pest_models import PestPhoto, PestRecord
 from pest_sync import load_photo, notify_pest_sync
@@ -21,14 +24,11 @@ from pest_sync import load_photo, notify_pest_sync
 bp = Blueprint("pest", __name__, url_prefix="/pest")
 STAGING_LIMIT = 32 * 1024 * 1024
 FLOORS = tuple(dict.fromkeys(point.location for point in POINTS.values()))
+TOTALS_BY_KIND = Counter(point.kind for point in POINTS.values())
 
 
 def can_access_pest(user):
-    return account_role_choice(user) in ("admin", "general_manager", "general")
-
-
-def _can_manage():
-    return account_role_choice(g.user) in ("admin", "general_manager")
+    return account_role_choice(user) in ("admin", "quality_auditor")
 
 
 @bp.before_request
@@ -41,9 +41,9 @@ def require_pest_user():
 
 @bp.context_processor
 def pest_context():
-    manage = _can_manage()
-    return {"kinds": KINDS, "can_manage": manage,
-            "sheet_url": current_app.config.get("PEST_SHEET_URL", "") if manage else ""}
+    allowed = can_access_pest(g.get("user"))
+    return {"kinds": KINDS, "can_manage": allowed,
+            "sheet_url": current_app.config.get("PEST_SHEET_URL", "") if allowed else ""}
 
 
 def _point(kind, code):
@@ -68,9 +68,31 @@ def _point_list():
     return dict(points=points, selected_kind=kind, selected_floor=floor, floors=FLOORS)
 
 
+def _station_page(pending_only):
+    selection = _point_list()
+    today = current_app.extensions["pest_now_utc"]().astimezone(TAIPEI).date()
+    monday, sunday = period_bounds(today, "weekly")
+    start = datetime.combine(monday, time.min, TAIPEI).astimezone(timezone.utc).replace(tzinfo=None)
+    end = start + timedelta(days=7)
+    query = select(PestRecord.kind, PestRecord.code).where(
+        PestRecord.created_at >= start, PestRecord.created_at < end).distinct()
+    completed = POINTS.keys() & set(db.session.execute(query))
+    done_by_kind = Counter(kind for kind, _ in completed)
+    if pending_only:
+        selection["points"] = [p for p in selection["points"] if (p.kind, p.code) not in completed]
+    return render_template("pest/home.html", **selection, pending_only=pending_only, monday=monday, sunday=sunday,
+                           total=len(POINTS), completed=len(completed), done_by_kind=done_by_kind,
+                           totals_by_kind=TOTALS_BY_KIND)
+
+
 @bp.get("", strict_slashes=False)
 def home():
-    return render_template("pest/home.html", **_point_list())
+    return _station_page(pending_only=False)
+
+
+@bp.get("/pending")
+def pending():
+    return _station_page(pending_only=True)
 
 
 def _check_page(point, submission_id, answers, note="", error="", status=200):
@@ -135,7 +157,8 @@ def check(kind, code):
         photos = process_uploads(request.files.getlist("photos"))
     except PhotoValidationError as exc:
         return form_error(str(exc))
-    record = PestRecord(submission_id=submission_id, kind=kind, code=code, location=point.location,
+    created_at = current_app.extensions["pest_now_utc"]().astimezone(timezone.utc).replace(tzinfo=None)
+    record = PestRecord(submission_id=submission_id, kind=kind, code=code, location=point.location, created_at=created_at,
                         user_id=user.id, inspector=user.display_name, answers=[value == "yes" for value in answers],
                         note=note)
     db.session.add(record)
@@ -147,7 +170,7 @@ def check(kind, code):
             db.session.rollback()
             return form_error("照片暫存空間已滿，本次尚未送出。請稍後再試或聯絡管理員。", 503)
         db.session.add_all(PestPhoto(record_id=record.id, data=p["data"], size_bytes=p["size_bytes"]) for p in photos)
-        binding.last_seen_at = utcnow()
+        binding.last_seen_at = created_at
         db.session.commit()
     except IntegrityError:
         db.session.rollback()
@@ -160,17 +183,10 @@ def check(kind, code):
     return redirect(url_for(".history", record=record.id), code=303)
 
 
-def _scoped_records():
-    query = select(PestRecord)
-    if not _can_manage():
-        query = query.where(PestRecord.user_id == g.user.id)
-    return query
-
-
 @bp.get("/history")
 def history():
     kind = _kind_filter()
-    query = _scoped_records()
+    query = select(PestRecord)
     if kind:
         query = query.where(PestRecord.kind == kind)
     focus_id = None
@@ -196,8 +212,7 @@ def history():
 
 @bp.get("/photos/<int:photo_id>")
 def photo(photo_id):
-    allowed = _scoped_records().with_only_columns(PestRecord.id)
-    item = db.first_or_404(select(PestPhoto).where(PestPhoto.id == photo_id, PestPhoto.record_id.in_(allowed)))
+    item = db.get_or_404(PestPhoto, photo_id)
     try:
         payload = load_photo(item)
     except OSError:
@@ -220,8 +235,6 @@ def _point_qr(point):
 
 @bp.get("/labels")
 def labels():
-    if not _can_manage():
-        abort(403)
     selection = _point_list()
     images = {(p.kind, p.code): "data:image/png;base64," + base64.b64encode(_point_qr(p)).decode("ascii")
               for p in selection["points"]}
@@ -230,6 +243,4 @@ def labels():
 
 @bp.get("/qr/<kind>/<code>.png")
 def qr(kind, code):
-    if not _can_manage():
-        abort(403)
     return Response(_point_qr(_point(kind, code)), mimetype="image/png")

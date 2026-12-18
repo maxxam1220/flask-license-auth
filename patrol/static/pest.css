@@ -132,6 +132,9 @@
   .pest-print-sheet { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .pest-print-tools { padding-inline: .5rem; }
 }
+@media (max-width: 1023px) {
+  .mobile-nav.mobile-nav-auditor { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
 @media print {
   .pest-print-tools { display: none; }
   .pest-print-page { page: pest-labels; background: white; print-color-adjust: exact; -webkit-print-color-adjust: exact; }

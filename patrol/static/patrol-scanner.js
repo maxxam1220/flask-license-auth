@@ -4,6 +4,7 @@
   const starts = document.querySelectorAll('[data-qr-start]');
   const dialog = document.querySelector('[data-qr-dialog]');
   if (!starts.length || !dialog) return;
+  const pestOnly = document.body.getAttribute('data-pest-only') !== null;
 
   const video = dialog.querySelector('[data-qr-video]');
   const status = dialog.querySelector('[data-qr-status-zh]') || dialog.querySelector('[data-qr-status]');
@@ -93,7 +94,7 @@
   function confirmationPath(value) {
     // Check the original text before URL resolution can normalize dot segments or escapes.
     if (typeof value !== 'string') return null;
-    const patrol = /^(?:https?:\/\/[A-Za-z0-9.:\[\]-]+)?\/c\/[A-Za-z0-9_-]{1,100}$/.test(value);
+    const patrol = !pestOnly && /^(?:https?:\/\/[A-Za-z0-9.:\[\]-]+)?\/c\/[A-Za-z0-9_-]{1,100}$/.test(value);
     const pest = document.body.getAttribute('data-pest-access') !== null &&
       /^(?:https?:\/\/[A-Za-z0-9.:\[\]-]+)?\/pest\/check\/(box|lamp|bait)\/(B1F|[1-4]F|4MF)-\d{2}$/.test(value);
     if (!patrol && !pest) return null;
@@ -262,10 +263,10 @@
       return;
     }
     if (!navigator.mediaDevices?.getUserMedia) {
-      message('此瀏覽器無法開啟相機。請用手機內建相機掃描巡檢點 QR Code。', 'Use your phone’s Camera app to scan.');
+      message(pestOnly ? '此瀏覽器無法開啟相機。請用手機內建相機掃描病媒設備 QR Code。' : '此瀏覽器無法開啟相機。請用手機內建相機掃描巡檢點 QR Code。', 'Use your phone’s Camera app to scan.');
       return;
     }
-    message('請允許使用相機，並將鏡頭對準巡檢點 QR Code。', 'Tap Allow to use the camera.');
+    message(pestOnly ? '請允許此網站使用相機。' : '請允許使用相機，並將鏡頭對準巡檢點 QR Code。', 'Tap Allow to use the camera.');
     try {
       const acquired = await navigator.mediaDevices.getUserMedia({
         audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }
@@ -295,7 +296,7 @@
     let detector = await nativeDetector();
     if (!active(run)) return;
     let fallback;
-    message('請對準一張巡檢點 QR Code，掃到後會開啟打卡確認頁。', 'Point the camera at one QR code.');
+    message(pestOnly ? '請對準病媒設備 QR Code，掃描後填寫檢查表。' : '請對準一張巡檢點 QR Code，掃到後會開啟打卡確認頁。', 'Point the camera at one QR code.');
     async function scan() {
       if (!active(run)) return;
       try {
@@ -327,10 +328,10 @@
                 discard.hidden = samePoint;
                 draftActions.hidden = false;
                 if (samePoint) {
-                  message('這是正在填寫的同一個點位，請返回表單繼續打卡。', 'This point is already open. Keep editing to finish your check-in.');
+                  message(pestOnly ? '已開啟這份設備檢查表，請返回繼續填寫。' : '這是正在填寫的同一個點位，請返回表單繼續打卡。', 'This point is already open. Keep editing to finish your check-in.');
                 } else {
                   pendingPath = path;
-                  message('已掃到巡檢點。目前頁面有尚未送出的內容，前往巡檢點會放棄這些內容。',
+                  message(pestOnly ? '已掃到病媒設備。前往新設備會放棄目前尚未送出的內容。' : '已掃到巡檢點。目前頁面有尚未送出的內容，前往巡檢點會放棄這些內容。',
                     'Leave this page and discard your changes?');
                 }
                 keep.focus();
@@ -344,11 +345,11 @@
             await navigateToPoint(path);
             return;
           }
-          if (paths.size > 1) message('畫面中有多個巡檢點。請靠近要打卡的點位，一次只掃一張。', 'Scan one QR code at a time.');
-          else if (values.length) message('這張 QR Code 不是本站的巡檢點，請對準現場的巡檢點 QR Code。', 'Wrong QR code. Scan a patrol point.');
+          if (paths.size > 1) message(pestOnly ? '畫面中有多張設備標籤，請一次掃描一張。' : '畫面中有多個巡檢點。請靠近要打卡的點位，一次只掃一張。', 'Scan one QR code at a time.');
+          else if (values.length) message(pestOnly ? '請掃描本站的病媒設備 QR Code。' : '這張 QR Code 不是本站的巡檢點，請對準現場的巡檢點 QR Code。', 'Wrong QR code. Scan a patrol point.');
         }
       } catch {
-        failed(run, '無法讀取相機畫面。請重試，或用手機內建相機掃描巡檢點 QR Code。', 'Cannot read the camera. Tap Retry.');
+        failed(run, pestOnly ? '無法讀取相機畫面，請重新開啟相機。' : '無法讀取相機畫面。請重試，或用手機內建相機掃描巡檢點 QR Code。', 'Cannot read the camera. Tap Retry.');
         return;
       }
       if (active(run)) timer = setTimeout(scan, 200);

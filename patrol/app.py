@@ -28,7 +28,8 @@ from sqlalchemy.orm import joinedload, selectinload
 from werkzeug.exceptions import HTTPException
 from werkzeug.middleware.proxy_fix import ProxyFix
 
-from account_roles import ACCOUNT_CHOICES, ACCOUNT_ROLE_LABELS, account_role_choice, is_production_worker, role_label
+from account_roles import (ACCOUNT_CHOICES, ACCOUNT_ROLE_LABELS, account_role_choice,
+                           is_production_worker, is_quality_auditor, role_label)
 from checklist_catalog import checklist_for_point, checklist_revision, validate_checklist
 from checklist_records import checklist_snapshot, encode_checklist, checklist_text
 from i18n import client_catalog, get_locale, point_name as localized_point_name, t
@@ -322,13 +323,15 @@ def create_app(config=None):
     app.register_blueprint(production_bp)
     configure_sheet_sync(app)
     app.register_blueprint(pest_bp)
+    app.extensions["pest_now_utc"] = lambda: now_utc()
     configure_pest_sync(app)
 
     def in_production_site():
         return request.path == "/production" or request.path.startswith("/production/")
 
     def production_account_view(user=None):
-        return in_production_site() or is_production_worker(user or g.get("user"))
+        account = user or g.get("user")
+        return not is_quality_auditor(account) and (in_production_site() or is_production_worker(account))
 
     def account_endpoint(action, user=None):
         return "production_" + action if production_account_view(user) else action
@@ -395,7 +398,7 @@ def create_app(config=None):
                 "simple_executor_ui": uses_simple_executor_ui(user), "home_url": home_url(user),
                 "can_view_executor_issues": can_view_executor_issues(user),
                 "can_manage_safety_leave": can_manage_safety_leave(user),
-                "can_access_pest": can_access_pest(user),
+                "can_access_pest": can_access_pest(user), "is_quality_auditor": is_quality_auditor(user),
                 "calendar_coverage_end": CALENDAR_COVERAGE_END,
                 "missed_start_date": app.config["MISSED_START_DATE"],
                 "localized_point_name": localized_point_name, "client_i18n": client_catalog(),
@@ -482,6 +485,8 @@ def create_app(config=None):
         if request.blueprint == pest_bp.name:
             can_scan = bool(can_access_pest(viewer) and not viewer.must_change_password
                             and template.name in {"pest/home.html", "pest/check.html", "pest/history.html"})
+        if is_quality_auditor(viewer):
+            can_scan = not viewer.must_change_password and (can_scan or template.name in {"devices.html", "change_password.html"})
         if request.blueprint == production_bp.name:
             can_scan = bool(viewer and not viewer.must_change_password and template.name in {
                 "production/home.html", "production/job.html", "production/qrs.html",
@@ -532,6 +537,14 @@ def create_app(config=None):
                     "static", "healthz", "offline_worker",
                 }):
             abort(403, description="此帳號僅可使用製造報工。")
+        # Quality auditors have no regular patrol or reporting scope. Apply the
+        # same boundary to bookmarked URLs, all write methods and offline APIs.
+        if (is_quality_auditor(g.user) and request.endpoint is not None
+                and request.blueprint != pest_bp.name and request.endpoint not in {
+                    "index", "login", "logout", "change_password", "devices", "request_device",
+                    "revoke_own_device", "ui_preferences", "static", "healthz", "offline_worker",
+                }):
+            abort(403, description="此帳號僅可使用病媒巡檢。")
         if g.get("frequency_update_error") and request.endpoint in (
                 "dashboard", "ready", "dashboard_ready", "checkin", "confirm_checkin",
                 "offline_prepare", "offline_sync"):
@@ -747,17 +760,24 @@ def create_app(config=None):
 
     def home_url(user=None):
         user = user or g.get("user")
+        if is_quality_auditor(user):
+            return url_for("pest.home")
         if is_production_worker(user):
             return url_for("production.home")
         return url_for("ready" if uses_simple_executor_ui(user) else "dashboard")
 
     def safe_next(value, user=None):
+        user = user or g.get("user")
         production_site = production_account_view(user)
         fallback = url_for("production.home") if production_site else home_url(user)
         if not value or len(value) > 2048 or not value.startswith("/") or value.startswith("//") or "\\" in value or any(ord(c) < 32 or ord(c) == 127 for c in value):
             return fallback
         try:
             endpoint, _ = app.url_map.bind_to_environ(request.environ).match(urlsplit(value).path, method="GET")
+            if is_quality_auditor(user) and not (endpoint.startswith("pest.") or endpoint in ("devices", "change_password")):
+                return fallback
+            if user and endpoint.startswith("pest.") and not can_access_pest(user):
+                return fallback
             if production_site and not (endpoint.startswith("production.") or endpoint == "production_change_password"):
                 return fallback
         except (HTTPException, ValueError):
@@ -898,7 +918,7 @@ def create_app(config=None):
     @app.route("/login", methods=["GET", "POST"])
     @app.route("/production/login", methods=["GET", "POST"], endpoint="production_login")
     def login():
-        if g.user and production_account_view() and request.method == "GET":
+        if g.user and (production_account_view() or is_quality_auditor(g.user)) and request.method == "GET":
             return redirect(safe_next(request.args.get("next"), g.user))
         if request.method == "POST":
             username = request.form.get("username", "").strip().lower()
@@ -2033,7 +2053,8 @@ def create_app(config=None):
         db.session.commit()
         response = redirect(devices_url(destination))
         response.set_cookie(DEVICE_COOKIE, token, max_age=365 * 86400, httponly=True, secure=app.config["COOKIE_SECURE"], samesite="Lax", path="/")
-        flash("申請已送出，請系統管理員核准後再打卡。", "success")
+        flash("申請已送出，請系統管理員核准後再填寫病媒巡檢。" if is_quality_auditor(g.user)
+              else "申請已送出，請系統管理員核准後再打卡。", "success")
         return response
 
     @app.post("/devices/<int:binding_id>/revoke")
@@ -2975,7 +2996,7 @@ def create_app(config=None):
         source = None if error.description == type(error).description else error.description
         message = t(source) if source else None
         voice_result = None
-        if request.endpoint in ("checkin", "confirm_checkin"):
+        if request.endpoint in ("checkin", "confirm_checkin") and not is_quality_auditor(g.get("user")):
             kind = ("login_required" if not g.get("user") else g.get("patrol_voice_result") or
                     ("not_saved" if request.endpoint == "confirm_checkin" and error.code not in (403, 404) else "point_unavailable"))
             voice_result = voice_marker(kind)

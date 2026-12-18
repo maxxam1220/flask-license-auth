@@ -65,6 +65,7 @@ function simulate(options = {}) {
   if (options.backgroundAria !== undefined) background.setAttribute('aria-hidden', options.backgroundAria);
   const body = element(), html = element();
   if (options.pestAccess) body.setAttribute('data-pest-access', '');
+  if (options.pestOnly) body.setAttribute('data-pest-only', '');
   html.append(body); body.append(background); body.append(dialog);
   hooks.dialog = dialog;
   const track = element({ stopped: false, stop() { this.stopped = true; } });
@@ -150,6 +151,19 @@ test('pest QR scans require access and stay on the local online check card', asy
   denied.click(denied.start);
   await nextTurn();
   assert.deepEqual(denied.destinations, []);
+});
+
+test('an auditor can scan a pest label after a patrol label is ignored', async () => {
+  const path = '/pest/check/box/1F-01';
+  let value = '/c/a-patrol-token';
+  const scan = simulate({ pestAccess: true, pestOnly: true, detect: () => [qr(value)], route: () => '/offline' });
+  scan.click(scan.start);
+  await nextTurn();
+  assert.deepEqual(scan.destinations, []);
+  assert.match(scan.status.textContent, /病媒設備/);
+  value = origin + path;
+  await scan.step();
+  assert.deepEqual(scan.destinations, [path]);
 });
 
 for (const selected of ['id', 'vi']) {
