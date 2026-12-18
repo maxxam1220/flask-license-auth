@@ -148,6 +148,77 @@ def test_header_grid_grows_one_atomic_batch_with_native_values_and_no_replay(tar
     assert not client.sync([FIRST, SECOND]) and len(api.batches) == 1
 
 
+@pytest.fixture
+def moved_loss(target):
+    client, api = target
+    assert client.sync([FIRST, SECOND])
+    api.grid[0][11]["note"] = "Tỷ lệ hao hụt"
+    api.grid[1][12] = value("人工備註")
+    # Native Sheets moveDimension relocates the entire column, leaving the v3 marker intact.
+    for row in api.grid:
+        row.insert(9, row.pop(11))
+    return client, api
+
+
+def test_loss_after_defect_rate_keeps_checkpoint_and_writes_native_columns(moved_loss):
+    client, api = moved_loss
+    assert [c["userEnteredValue"]["stringValue"] for c in api.grid[0][8:12]] == ["不良率", "損耗率", "工時", "種類"]
+    assert not client.sync([FIRST, SECOND]) and len(api.batches) == 1
+    zero = (*FIRST[:-1], 0)
+    assert client.sync([zero, SECOND])
+    update, = [op["updateCells"] for op in api.batches[-1] if "updateCells" in op]
+    assert update["start"] == {"sheetId": 0, "rowIndex": 1, "columnIndex": 9}
+    assert update["rows"] == [{"values": [value(0)]}]
+    assert api.grid[1][9]["userEnteredValue"] == {"numberValue": 0}
+    assert "userEnteredValue" not in api.grid[2][9]
+
+    rows = [zero, SECOND, FIRST, THIRD]
+    assert client.sync(rows)
+    defect, loss, duration, kind = api.grid[3][8:12]
+    assert defect["userEnteredValue"]["numberValue"] == pytest.approx(1 / 14)
+    assert loss["userEnteredValue"] == {"numberValue": .025}
+    assert loss["userEnteredFormat"]["numberFormat"] == {"type": "PERCENT", "pattern": "0.00%"}
+    assert round(duration["userEnteredValue"]["numberValue"] * 86400) == 90001
+    assert duration["userEnteredFormat"]["numberFormat"] == {"type": "TIME", "pattern": "[h]:mm:ss"}
+    assert kind == value("半成品")
+    assert "userEnteredValue" not in api.grid[4][9] and api.grid[4][11] == value("製成品")
+    assert api.grid[0][9]["note"] == "Tỷ lệ hao hụt" and api.grid[1][12] == value("人工備註")
+    assert api.sheet["developerMetadata"][0]["metadataValue"] == sheets.checkpoint_for_rows(rows)
+    api.grid[1], api.grid[3] = api.grid[3], api.grid[1]
+    assert not client.sync(rows)
+
+
+def test_finish_after_moving_loss_restores_percent_and_duration_in_correct_columns(moved_loss):
+    client, api = moved_loss
+    # A previously empty row may have inherited a generic numeric style.
+    for cell in api.grid[2][9:11]:
+        cell["userEnteredFormat"]["numberFormat"] = {"type": "NUMBER", "pattern": "0.00"}
+    complete = (*SECOND[:2], 1, 0, 2, 12, 12, 0, 0, Decimal("0.125"), "半成品", Decimal("0.05"))
+    assert client.sync([FIRST, complete])
+    loss, duration, kind = api.grid[2][9:12]
+    assert loss["userEnteredValue"] == {"numberValue": .05}
+    assert loss["userEnteredFormat"]["numberFormat"] == {"type": "PERCENT", "pattern": "0.00%"}
+    assert duration["userEnteredValue"] == {"numberValue": .125}
+    assert duration["userEnteredFormat"]["numberFormat"] == {"type": "TIME", "pattern": "[h]:mm:ss"}
+    assert kind == value("半成品") and not client.sync([FIRST, complete])
+
+
+@pytest.mark.parametrize("issue", ["partial_move", "unexpected_order", "loss", "duration", "kind"])
+def test_moved_loss_rejects_misaligned_rows_and_manual_edits(moved_loss, issue):
+    client, api = moved_loss
+    if issue == "partial_move":
+        api.grid[1].insert(11, api.grid[1].pop(9))
+    elif issue == "unexpected_order":
+        for row in api.grid:
+            row[9], row[10] = row[10], row[9]
+    else:
+        col, manual = {"loss": (9, .5), "duration": (10, .5), "kind": (11, "製成品")}[issue]
+        api.grid[1][col] = value(manual)
+    with pytest.raises(sheets.SheetSyncError):
+        client.sync([FIRST, SECOND, THIRD])
+    assert len(api.batches) == 1
+
+
 def test_user_sort_edits_only_one_cell_preserves_formats_and_trims_old_tail(target):
     client, api = target
     assert client.sync([FIRST, SECOND, THIRD])

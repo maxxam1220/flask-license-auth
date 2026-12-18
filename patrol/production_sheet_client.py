@@ -4,6 +4,7 @@ from decimal import Decimal
 import hashlib
 import json
 import math
+from operator import itemgetter
 import re
 
 from production_models import KIND_LABELS
@@ -14,6 +15,10 @@ METADATA_KEY = "patrol_production_daily_v1"
 SHEETS_SCOPE = "https://www.googleapis.com/auth/spreadsheets"
 TOKEN_URI = "https://oauth2.googleapis.com/token"
 CELL_COUNT = len(DAILY_HEADERS)
+# Only the cloud tab moves loss from L to J. Keep checkpoints and the XLSX
+# export in report order so a native column move does not invalidate ownership.
+_loss_first = itemgetter(*range(9), 11, 9, 10)
+_report_order = itemgetter(*range(9), 10, 11, 9)
 VERSION = 3
 # v1 contained daily totals in A:I. v2 added elapsed time and individual rows.
 REPORT_WIDTHS = {1: 9, 2: 10, VERSION: CELL_COUNT}
@@ -117,7 +122,7 @@ def _write_cell(value):
     return {"userEnteredValue": {kind: value}}
 
 
-def _changes(sheet_id, before, after, cells, old_count, old_width):
+def _changes(sheet_id, before, after, cells, old_count, old_width, formats_by_column=FORMATS):
     """Group adjacent value changes, leaving other cell properties and outside columns alone."""
     size = max(len(before), len(after))
     blank = (None,) * CELL_COUNT
@@ -137,11 +142,11 @@ def _changes(sheet_id, before, after, cells, old_count, old_width):
                 first = None
         if row >= len(after):
             continue
-        for col, style in enumerate(FORMATS):
+        for col, style in enumerate(formats_by_column):
             if not style:
                 continue
             changed_quantity = 5 <= col <= 7 and new[col] is not None and new[col] != old[col]
-            check_unit = col in (9, 11) and (col >= old_width or row >= old_count or old[col] != new[col])
+            check_unit = col >= 9 and (col >= old_width or row >= old_count or old[col] != new[col])
             if row < old_count and not changed_quantity and not check_unit:
                 continue
             if 5 <= col <= 7 and new[col] is not None and not new[col].is_integer():
@@ -248,10 +253,13 @@ class ProductionSheetClient:
             "userEnteredValue,effectiveValue,userEnteredFormat(numberFormat),effectiveFormat(numberFormat)")
         cells = [(row + [{}] * CELL_COUNT)[:CELL_COUNT] for row in values]
         expected_headers = DAILY_HEADERS[:old_width] + (None,) * (CELL_COUNT - old_width)
-        if not cells or tuple(_cell_value(c) for c in cells[0]) != expected_headers:
+        headers = tuple(_cell_value(c) for c in cells[0]) if cells else ()
+        loss_first = old_width == CELL_COUNT and headers == _loss_first(DAILY_HEADERS)
+        if not loss_first and headers != expected_headers:
             raise SheetSyncError("Report header does not match the configured columns.")
         cells = cells[1:]
-        before = [tuple(_cell_value(c) for c in row) for row in cells]
+        sheet_rows = [tuple(_cell_value(c) for c in row) for row in cells]
+        before = [_report_order(row) for row in sheet_rows] if loss_first else sheet_rows
         new_stamp = _checkpoint(desired)
         if marker:
             owned = before[:old_count]
@@ -292,7 +300,11 @@ class ProductionSheetClient:
         extra = len(after) + 1 - grid["rowCount"]
         if extra > 0:
             requests.append({"appendDimension": {"sheetId": self.sheet_id, "dimension": "ROWS", "length": extra}})
-        requests.extend(_changes(self.sheet_id, before, after, cells, old_count, old_width))
+        # Diff and format in physical sheet order, preserving notes and sorted rows.
+        if loss_first:
+            after = [_loss_first(row) for row in after]
+        requests.extend(_changes(self.sheet_id, sheet_rows, after, cells, old_count, old_width,
+                                 _loss_first(FORMATS) if loss_first else FORMATS))
         if not marker and after:
             requests.append({"createDeveloperMetadata": {"developerMetadata": {
                 "metadataKey": METADATA_KEY, "metadataValue": new_stamp, "visibility": "DOCUMENT",
