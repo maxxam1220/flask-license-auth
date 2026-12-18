@@ -1,5 +1,5 @@
 {% from '_ui.html' import csrf %}
-{% from 'production/_bilingual.html' import bi %}
+{% from 'production/_bilingual.html' import bi, kind_tag %}
 <section class="panel">
   {% if run %}
     {% if run.started_at < midnight %}
@@ -15,13 +15,14 @@
       <h2>{{ bi('進行中 · 填寫下工資料', 'Đang thực hiện · Nhập thông tin kết thúc') }}</h2>
     {% endif %}
     <dl class="production-run-details">
-      <dt>{{ bi('品項', 'Mặt hàng') }}</dt><dd>{{ item.name }}</dd>
+      <dt>{{ bi('品項', 'Mặt hàng') }}</dt><dd>{{ item.name }} {{ kind_tag(run) }}</dd>
       <dt>{{ bi('原上工時間', 'Giờ bắt đầu đã ghi nhận') }}</dt><dd><time>{{ run.started_at|localtime }}</time></dd>
       <dt>{{ bi('生產數量', 'Số lượng sản xuất') }}</dt><dd>{{ run.planned_quantity|production_quantity }}</dd>
       <dt>{{ bi('投入人數', 'Số người tham gia') }}</dt><dd>{{ run.workers }} {{ bi('人', 'người') }}</dd>
     </dl>
   {% else %}
     <h2>{{ bi('填寫上工資料', 'Nhập thông tin bắt đầu') }}</h2>
+    {{ kind_tag(item) }}
   {% endif %}
   {% if error %}<p class="flash flash-error" role="alert">{{ t(error) }}</p>{% endif %}
   <form method="post" action="{{ url_for('.job', token=item.token) }}" class="production-entry-form">
@@ -41,6 +42,9 @@
       <input id="actual-quantity" type="number" inputmode="decimal" name="actual_quantity" min="0" step="0.001" max="999999999999.999" value="{{ request.form.get('actual_quantity', run.planned_quantity|production_quantity) }}" required>
       <label for="defect-quantity">{{ bi('不良數量', 'Số lượng lỗi') }}</label>
       <input id="defect-quantity" type="number" inputmode="decimal" name="defect_quantity" min="0" step="0.001" max="999999999999.999" value="{{ request.form.get('defect_quantity', '0') }}" required>
+      {% if run.kind == 'semi' %}
+        {% with selected_kind='semi' %}{% include 'production/_loss_rate.html' %}{% endwith %}
+      {% endif %}
       <button class="button button-primary" type="submit">{{ bi('下工', 'Kết thúc') }}</button>
     {% else %}
       <input type="hidden" name="action" value="start">

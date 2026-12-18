@@ -21,7 +21,7 @@ from production_models import ProductionJob, ProductionRun
 from pest_models import PestPhoto, PestRecord
 
 
-LATEST_VERSION = 23
+LATEST_VERSION = 24
 MIGRATION_LOCK_ID = 714032610302
 BASE_TABLES = frozenset({
     "patrol_users", "patrol_points", "patrol_point_schedules",
@@ -151,12 +151,18 @@ def _upgrade_locked(connection) -> int:
             _add_missing_columns(connection, User.__tablename__, [User.__table__.c.production_revision])
             runs = ProductionRun.__table__
             _add_missing_columns(connection, runs.name, [runs.c.finished_recorded_at, runs.c.deleted_at, runs.c.version])
-            open_index = next(index for index in runs.indexes if index.name == "uq_production_open_employee_job")
-            open_index.drop(connection, checkfirst=True)
-            open_index.create(connection)
+            if not _has_current_open_run_index(inspect(connection)):
+                open_index = next(index for index in runs.indexes if index.name == "uq_production_open_employee_job")
+                open_index.drop(connection, checkfirst=True)
+                open_index.create(connection)
         if current < 23:
             PestRecord.__table__.create(connection, checkfirst=True)
             PestPhoto.__table__.create(connection, checkfirst=True)
+        if current < 24:
+            # Inline checks and server defaults also apply to existing rows on both databases.
+            jobs, runs = ProductionJob.__table__, ProductionRun.__table__
+            _add_missing_columns(connection, jobs.name, [jobs.c.kind])
+            _add_missing_columns(connection, runs.name, [runs.c.kind, runs.c.loss_rate])
 
     version_table.create(connection, checkfirst=True)
     _validate_current(connection)
@@ -608,10 +614,8 @@ def _validate_current(connection):
             raise SchemaMigrationError(f"Missing pest check fields or uniqueness constraint on {table}.")
     if not {"deleted_at", "finished_recorded_at"} <= _column_names(connection, runs):
         raise SchemaMigrationError("Manufacturing completion and deletion timestamps are missing.")
-    open_index = next((i for i in inspector.get_indexes(runs) if i["name"] == "uq_production_open_employee_job"), {})
-    predicate = str(open_index.get("dialect_options", {}).get(f"{connection.dialect.name}_where", ""))
-    if (not open_index.get("unique") or open_index.get("column_names") != ["user_id", "job_id"]
-            or re.sub(r'[()"\s]', '', predicate.lower()) != "ended_atisnullanddeleted_atisnull"):
+    _validate_production_kinds(inspector)
+    if not _has_current_open_run_index(inspector):
         raise SchemaMigrationError("The active manufacturing run uniqueness index is missing or invalid.")
     _validate_login_events(inspector)
     _validate_offline_submissions(inspector)
@@ -733,6 +737,36 @@ def _validate_current(connection):
     user_checks = {check["name"] for check in inspector.get_check_constraints(User.__tablename__)}
     if "patrol_user_category_allowed" not in user_checks:
         raise SchemaMigrationError("Account patrol category validation is missing.")
+
+
+def _has_current_open_run_index(inspector):
+    indexes = inspector.get_indexes(ProductionRun.__tablename__)
+    index = next((i for i in indexes if i["name"] == "uq_production_open_employee_job"), {})
+    predicate = str(index.get("dialect_options", {}).get(f"{inspector.bind.dialect.name}_where", ""))
+    return (index.get("unique") and index.get("column_names") == ["user_id", "job_id"]
+            and re.sub(r'[()"\s]', '', predicate.lower()) == "ended_atisnullanddeleted_atisnull")
+
+
+def _validate_production_kinds(inspector):
+    for table in (ProductionJob.__table__, ProductionRun.__table__):
+        columns = {column["name"]: column for column in inspector.get_columns(table.name)}
+        kind = columns.get("kind")
+        if (not kind or kind["nullable"] or not isinstance(kind["type"], db.String)
+                or kind["type"].length != 16 or str(kind["default"]).split("::")[0] != "'finished'"):
+            raise SchemaMigrationError(f"Invalid manufacturing item kind on {table.name}.")
+        checks = {item["name"]: item["sqltext"] for item in inspector.get_check_constraints(table.name)}
+        for column in table.columns:
+            for rule in column.constraints:
+                if isinstance(rule, CheckConstraint):
+                    actual = _normalize_frequency_check(checks.get(rule.name, "")).replace("::numeric", "")
+                    if actual != _normalize_frequency_check(rule.sqltext):
+                        raise SchemaMigrationError(f"Missing or invalid manufacturing constraint: {rule.name}.")
+        if "loss_rate" in table.c:
+            loss = columns.get("loss_rate")
+            if (not loss or not loss["nullable"] or loss["default"] is not None
+                    or not isinstance(loss["type"], db.Numeric)
+                    or (loss["type"].precision, loss["type"].scale) != (5, 2)):
+                raise SchemaMigrationError("Invalid manufacturing loss rate column.")
 
 
 def _validate_safety_leave(inspector):

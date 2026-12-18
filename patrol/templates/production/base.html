@@ -11,7 +11,7 @@
   <link rel="icon" type="image/x-icon" href="{{ url_for('static', filename='logo.ico') }}">
   <title>{{ title|default('報工首頁') }} · 鮮沛製造報工</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='app.css', v='calendar-1') }}">
-  <link rel="stylesheet" href="{{ url_for('static', filename='production.css', v='vi-1') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='production.css', v='kind-1') }}">
   {% block head %}{% endblock %}
 </head>
 <body class="production-site {% if not workspace_nav %}guest-body{% endif %} {% block body_class %}{% endblock %}">

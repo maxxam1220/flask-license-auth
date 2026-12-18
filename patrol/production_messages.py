@@ -20,11 +20,17 @@ _MESSAGES = {
     "同名品項已存在，可直接列印清單中的 QR Code。":
         "Tên mặt hàng đã tồn tại. Bạn có thể in mã QR ngay trong danh sách.",
     "品項已建立，可列印 QR Code。": "Đã tạo mặt hàng. Bạn có thể in mã QR.",
-    "只有管理員或品項建立者可以修改名稱。": "Chỉ quản trị viên hoặc người tạo mặt hàng mới có thể đổi tên.",
-    "品項名稱已更新，請從品項清單重新開啟。": "Tên mặt hàng đã thay đổi. Hãy mở lại từ danh sách mặt hàng.",
-    "品項名稱沒有變更。": "Tên mặt hàng không thay đổi.",
+    "只有管理員或品項建立者可以編輯品項。": "Chỉ quản trị viên hoặc người tạo mặt hàng mới có thể chỉnh sửa mặt hàng.",
+    "品項已更新，請從品項清單重新開啟。": "Mặt hàng đã thay đổi. Hãy mở lại từ danh sách mặt hàng.",
+    "品項沒有變更。": "Mặt hàng không thay đổi.",
+    "請選擇有效的品項種類。": "Hãy chọn loại mặt hàng hợp lệ.",
+    "品項種類已變更，請確認種類及下工資料後再儲存。":
+        "Loại mặt hàng đã thay đổi. Hãy kiểm tra loại và thông tin kết thúc trước khi lưu.",
+    "只有半成品下工時可填損耗率。": "Chỉ nhập tỷ lệ hao hụt khi kết thúc công việc với bán thành phẩm.",
+    "損耗率請填 0 到 100 的數字，最多兩位小數，不含 %。":
+        "Nhập tỷ lệ hao hụt từ 0 đến 100, tối đa 2 chữ số thập phân, không nhập dấu %.",
     "同名品項已存在，請使用其他名稱。": "Tên mặt hàng đã tồn tại. Hãy chọn tên khác.",
-    "品項名稱已更新，原 QR Code 可繼續使用。": "Đã đổi tên mặt hàng. Bạn vẫn có thể dùng mã QR cũ.",
+    "品項已更新，原 QR Code 可繼續使用。": "Đã cập nhật mặt hàng. Bạn vẫn có thể dùng mã QR cũ.",
     "請先勾選要列印的標籤。": "Hãy chọn nhãn cần in trước.",
     "所選標籤編號無效。": "Mã nhãn đã chọn không hợp lệ.",
     "找不到所選的品項。": "Không tìm thấy mặt hàng đã chọn.",

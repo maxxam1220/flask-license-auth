@@ -9,6 +9,10 @@
   <dl class="production-run-details">
     <dt>{{ bi('紀錄編號', 'Mã bản ghi') }}</dt><dd>#{{ run.id }}</dd>
     <dt>{{ bi('品項', 'Mặt hàng') }}</dt><dd>{{ run.job.name }}</dd>
+    <dt>{{ bi('種類', 'Loại') }}</dt><dd>{{ bi(run.kind_label, run.kind_vi) }}</dd>
+    {% if run.loss_rate is not none %}
+      <dt>{{ bi('損耗率', 'Tỷ lệ hao hụt') }}</dt><dd>{{ run.loss_rate|production_quantity }}%</dd>
+    {% endif %}
     <dt>{{ bi('報工人', 'Người báo công') }}</dt><dd>{{ run.user.display_name }}（{{ run.user.username }}）</dd>
     <dt>{{ bi('上工時間', 'Giờ bắt đầu') }}</dt><dd>{{ run.started_at|localtime }}</dd>
     <dt>{{ bi('下工時間', 'Giờ kết thúc') }}</dt><dd>{{ run.ended_at|localtime if run.ended_at else bi('進行中', 'Đang thực hiện') }}</dd>

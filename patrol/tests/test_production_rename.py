@@ -48,7 +48,7 @@ def test_rename_preserves_label_open_work_and_completed_history(application, ite
     printed = admin.get(path + "/print").text
     image = re.search(r'src="data:image/png;base64,([^"]+)"', printed)[1]
     listing = admin.get("/production/qrs").text
-    assert path + "/edit" in listing and "編輯名稱" in listing
+    assert path + "/edit" in listing and "編輯品項" in listing
     form = admin.get(path + "/edit")
     assert form.status_code == 200 and 'name="original_name"' in form.text and old_name in form.text
     new_name = "三明治(Bánh mì sandwich)"

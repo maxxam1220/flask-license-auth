@@ -3,8 +3,26 @@ import secrets
 
 from models import db, utcnow
 
+KIND_LABELS = {"finished": "製成品", "semi": "半成品"}
+KIND_VI = {"finished": "Thành phẩm", "semi": "Bán thành phẩm"}
+KIND_OPTIONS = tuple((value, label, KIND_VI[value]) for value, label in KIND_LABELS.items())
 
-class ProductionJob(db.Model):
+
+class _ProductKind:
+    # A run keeps the kind at start even when the item is later reclassified.
+    kind = db.Column(db.String(16), db.CheckConstraint("kind IN ('finished', 'semi')", name="production_kind"),
+                     nullable=False, default="finished", server_default="finished")
+
+    @property
+    def kind_label(self):
+        return KIND_LABELS[self.kind]
+
+    @property
+    def kind_vi(self):
+        return KIND_VI[self.kind]
+
+
+class ProductionJob(_ProductKind, db.Model):
     __tablename__ = "patrol_production_jobs"
 
     id = db.Column(db.Integer, primary_key=True)
@@ -14,7 +32,7 @@ class ProductionJob(db.Model):
     created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
 
 
-class ProductionRun(db.Model):
+class ProductionRun(_ProductKind, db.Model):
     __tablename__ = "patrol_production_runs"
 
     id = db.Column(db.Integer, primary_key=True)
@@ -26,6 +44,10 @@ class ProductionRun(db.Model):
     defect_quantity = db.Column(db.Numeric(15, 3))
     started_at = db.Column(db.DateTime, nullable=False, default=utcnow, index=True)
     ended_at = db.Column(db.DateTime)
+    # Percentage points (2.50 means 2.5%). Blank and zero have different meanings.
+    loss_rate = db.Column(db.Numeric(5, 2), db.CheckConstraint(
+        "loss_rate IS NULL OR (kind = 'semi' AND ended_at IS NOT NULL AND loss_rate >= 0 AND loss_rate <= 100)",
+        name="production_loss_rate"))
     finished_recorded_at = db.Column(db.DateTime)
     deleted_at = db.Column(db.DateTime)
     version = db.Column(db.Integer, nullable=False, default=1, server_default="1")

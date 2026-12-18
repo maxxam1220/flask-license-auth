@@ -10,7 +10,7 @@ from sqlalchemy.orm import joinedload
 from models import TAIPEI, db, utcnow
 from production_maintenance import register_maintenance
 from production_messages import bilingual_message
-from production_models import ProductionJob, ProductionRun
+from production_models import KIND_OPTIONS, ProductionJob, ProductionRun
 from production_qr import register_qrs
 from production_reports import register_reports
 from production_sheet_sync import notify_sheet_sync
@@ -20,6 +20,8 @@ from production_versions import bump_employee_revision, employee_revision, run_r
 bp = Blueprint("production", __name__, url_prefix="/production")
 bp.add_app_template_filter(run_revision, "production_run_revision")
 MAX_QUANTITY = Decimal("999999999999.999")
+LOSS_PATTERN = r"(?:[0-9]{1,2}(?:\.[0-9]{1,2})?|100(?:\.0{1,2})?)"
+LOSS_ERROR = "損耗率請填 0 到 100 的數字，最多兩位小數，不含 %。"
 QUANTITY_LABELS_VI = {
     "planned_quantity": "Số lượng sản xuất",
     "actual_quantity": "Số lượng đầu vào thực tế",
@@ -32,7 +34,8 @@ def shop_floor_messages():
     # The shared flash and error templates use t(). Leave patrol and analytics alone.
     if request.endpoint in {"production.analytics", "production.export_analytics"}:
         return {}
-    return {"t": bilingual_message}
+    return {"t": bilingual_message, "kind_options": KIND_OPTIONS,
+            "loss_pattern": LOSS_PATTERN, "loss_error": LOSS_ERROR}
 
 
 @bp.before_request
@@ -86,8 +89,21 @@ def read_quantity(field, label, *, positive=False):
     return quantity
 
 
-def start_revision(employee_id, midnight):
-    return f"v2/{midnight.isoformat()}/{employee_revision(employee_id)}"
+def read_loss_rate(kind):
+    # The form and DB use percentage points. Only exports convert to a ratio.
+    fields = request.form.getlist("loss_rate")
+    if kind != "semi":
+        if fields:
+            raise ValueError("只有半成品下工時可填損耗率。")
+        return None
+    if len(fields) != 1 or not re.fullmatch(LOSS_PATTERN, fields[0]):
+        raise ValueError(LOSS_ERROR)
+    return Decimal(fields[0])
+
+
+def start_revision(employee_id, midnight, kind="finished"):
+    revision = f"v2/{midnight.isoformat()}/{employee_revision(employee_id)}"
+    return revision if kind == "finished" else f"{revision}/{kind}"
 
 
 def read_workers():
@@ -98,6 +114,8 @@ def read_workers():
 
 
 def start_run(job, employee_id, latest_id, instant, midnight):
+    if "loss_rate" in request.form:
+        raise ValueError("只有半成品下工時可填損耗率。")
     planned = read_quantity("planned_quantity", "生產數量", positive=True)
     workers = read_workers()
 
@@ -108,10 +126,12 @@ def start_run(job, employee_id, latest_id, instant, midnight):
     unfinished = select(ProductionRun.id).where(
         ProductionRun.user_id == employee_id, ProductionRun.ended_at.is_(None), ProductionRun.deleted_at.is_(None),
         or_(ProductionRun.job_id == job.id, ProductionRun.started_at < midnight)).exists()
-    source = select(literal(job.id), literal(employee_id), literal(planned, ProductionRun.planned_quantity.type),
-                    literal(workers), literal(instant)).where(previous == latest_id, ~unfinished)
+    # Snapshot the item's kind in the same statement, rejecting a concurrent reclassification.
+    source = select(ProductionJob.id, literal(employee_id), literal(planned, ProductionRun.planned_quantity.type),
+                    literal(workers), literal(instant), ProductionJob.kind).where(
+        ProductionJob.id == job.id, ProductionJob.kind == job.kind, previous == latest_id, ~unfinished)
     inserted_id = db.session.scalar(db.insert(ProductionRun).from_select(
-        ["job_id", "user_id", "planned_quantity", "workers", "started_at"], source
+        ["job_id", "user_id", "planned_quantity", "workers", "started_at", "kind"], source
     ).returning(ProductionRun.id))
     return inserted_id is not None
 
@@ -142,11 +162,12 @@ def finish_run(run, instant, overdue):
     if defect > actual:
         raise ValueError("不良數量不可超過實際投入量。")
     ended = actual_finish_time(run, instant, overdue)
+    loss_rate = read_loss_rate(run.kind)
     finished = db.session.execute(update(ProductionRun).where(
         ProductionRun.id == run.id, ProductionRun.user_id == run.user_id, ProductionRun.job_id == run.job_id,
         ProductionRun.version == run.version, ProductionRun.deleted_at.is_(None), ProductionRun.ended_at.is_(None)
     ).values(actual_quantity=actual, defect_quantity=defect, ended_at=ended, finished_recorded_at=instant,
-             version=ProductionRun.version + 1))
+             loss_rate=loss_rate, version=ProductionRun.version + 1))
     return finished.rowcount == 1
 
 
@@ -171,7 +192,7 @@ def job(token):
     current = next((row for row in pending if row.job_id == item.id), None)
     expected_id = current.id if current else db.session.scalar(select(func.coalesce(func.max(ProductionRun.id), 0)).where(
         ProductionRun.user_id == employee.id, ProductionRun.job_id == item.id, ProductionRun.deleted_at.is_(None)))
-    revision = None if current else start_revision(employee.id, midnight)
+    revision = None if current else start_revision(employee.id, midnight, item.kind)
     error = None
     if request.method == "POST":
         action = request.form.get("action")

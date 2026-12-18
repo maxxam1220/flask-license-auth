@@ -1,58 +1,51 @@
 .production-report-filter {
   display: grid;
-  grid-template-columns: repeat(2, minmax(9rem, 1fr)) minmax(10rem, 2fr) auto;
+  grid-template-columns: repeat(2, minmax(9rem, 1fr)) minmax(0, 1.6fr) minmax(14rem, 1.4fr) auto;
   align-items: end;
-  gap: 1rem;
+  gap: .75rem;
 }
+.production-report-filter > label { min-width: 0; font-size: .9rem; }
+.production-report-filter :is(input, select) { min-width: 0; width: 100%; }
+.production-report-filter label .production-vi { display: block; margin-inline-start: 0; }
 .production-report-actions { margin-bottom: 1rem; }
-.production-report-table .cell-hint { display: block; }
+.production-report-table .cell-hint { display: block; margin-top: .15rem; font-size: .82rem; }
+.production-report-table .production-report-kind { color: #17615b; font-weight: 650; }
 .production-report-table time { font-variant-numeric: tabular-nums; }
 .production-report-table td { overflow-wrap: anywhere; }
+.production-report-table th { letter-spacing: normal; vertical-align: top; }
+.production-report-table th .production-vi { display: block; margin: .2rem 0 0; white-space: normal; text-wrap: balance; }
 .production-run-table td[data-label="工時"] { white-space: nowrap; font-variant-numeric: tabular-nums; }
-@media (min-width: 761px) {
-  .production-run-table :is(th, td) { padding-inline: .6rem; }
-  .production-run-table th, .production-run-table .text-link { white-space: nowrap; }
-  .production-run-table td:first-child { min-width: 11rem; }
-  .production-run-table td:not(:first-child) { font-variant-numeric: tabular-nums; overflow-wrap: normal; }
-}
 .production-record-actions { display: flex; flex-wrap: wrap; gap: .65rem; }
-.production-history-filter > label { min-width: 0; font-size: .9rem; }
-.production-history-filter :is(input, select) { min-width: 0; width: 100%; }
-.production-history-filter .production-vi { display: block; margin-inline-start: 0; }
-.production-history-table th { white-space: normal; letter-spacing: normal; vertical-align: top; }
-.production-history-table th .production-vi { display: block; margin: .2rem 0 0; text-wrap: balance; }
-.production-history-table .badge, .production-main .count-label:has(.production-pair) { white-space: normal; }
+.production-history-table th, .production-history-table .badge, .production-main .count-label { white-space: normal; }
 .production-history-table .badge .production-vi { display: block; margin-inline-start: 0; }
-.production-main .section-heading:has(.production-pair) { flex-wrap: wrap; }
+.production-main .section-heading { flex-wrap: wrap; }
 .production-record-actions a { color: #17615b; font-weight: 650; text-decoration: underline; text-underline-offset: .2em; }
 .production-record-actions a[href$="/delete"] { color: #a02d29; }
 @media (min-width: 1161px) {
-  .production-history-table { margin-inline: 0; }
-  .production-history-table :is(th, td) { font-size: .84rem; padding-inline: .45rem; }
-  .production-history-table th { min-width: 6rem; }
-  .production-history-table th:nth-child(7) { min-width: 7.5rem; }
-  .production-history-table :is(th,td):is(:nth-child(3),:nth-child(4)) { min-width: 6.7rem; }
+  .production-report-table { margin-inline: 0; }
+  .production-report-table :is(th, td) { font-size: .84rem; padding-inline: .4rem; }
+  .production-run-table .text-link { white-space: nowrap; }
+  .production-run-table td:first-child { min-width: 10rem; }
+  .production-run-table td:not(:first-child) { font-variant-numeric: tabular-nums; overflow-wrap: normal; }
+  .production-history-table th { min-width: 5rem; }
+  .production-history-table th:first-child { min-width: 7rem; }
+  .production-history-table th:is(:nth-child(3), :nth-child(4), :nth-child(7)) { min-width: 6rem; }
   .production-history-table .production-record-actions .production-vi { display: block; margin: 0; }
 }
-@media (max-width: 760px) {
-  .production-report-filter { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .production-report-filter input, .production-report-filter select { width: 100%; min-width: 0; }
-  .production-history-filter .production-vi { display: inline; margin-inline-start: .25em; }
-}
-@media (max-width: 980px) {
-  .production-history-filter { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
 @media (min-width: 721px) and (max-width: 1160px) {
-  .production-history-table { margin-inline: 0; }
-  .production-history-table table { display: block; }
-  .production-history-table thead { display: none; }
-  .production-history-table tbody { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
-  .production-history-table tr { display: block; padding: .6rem; border: 1px solid #dae2df; border-radius: .5rem; }
-  .production-history-table tr:only-child { grid-column: 1 / -1; }
+  .production-report-table { margin-inline: 0; }
+  .production-report-table table { display: block; }
+  .production-report-table thead { display: none; }
+  .production-report-table tbody { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+  .production-report-table tr { display: block; padding: .6rem; border: 1px solid #dae2df; border-radius: .5rem; }
+  .production-report-table tr:only-child { grid-column: 1 / -1; }
 }
 @media (max-width: 1160px) {
-  .table-scroll.production-history-table td { display: grid; grid-template-columns: 46% minmax(0, 1fr); align-items: center; gap: .5rem; padding: .35rem 0; border: 0; text-align: right; font-size: .9rem; }
-  .table-scroll.production-history-table td::before { content: attr(data-label); text-align: left; white-space: pre-line; font-size: .875rem; line-height: 1.4; color: #496353; }
+  .production-report-filter { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .production-report-filter .button { grid-column: 1 / -1; }
+  .production-report-filter label .production-vi { display: inline; margin-inline-start: .25em; }
+  .table-scroll.production-report-table td { display: grid; grid-template-columns: 46% minmax(0, 1fr); align-items: center; gap: .5rem; padding: .35rem 0; border: 0; text-align: right; font-size: .9rem; }
+  .table-scroll.production-report-table td::before { content: attr(data-label); text-align: left; white-space: pre-line; font-size: .875rem; line-height: 1.4; color: #496353; }
   .production-history-table .badge { justify-self: end; }
   .production-record-actions { justify-content: end; gap: .25rem .75rem; }
   .production-record-actions a { display: inline-flex; align-items: center; min-height: 44px; text-align: center; }
@@ -64,8 +57,5 @@
   .production-history-table + .pagination [aria-current] { grid-row: 1; grid-column: 1 / -1; }
 }
 @media (max-width: 620px) {
-  .production-history-filter label:has(select), .production-history-filter .button { grid-column: 1 / -1; }
-}
-@media (max-width: 420px) {
-  .production-report-filter label:has(select), .production-report-filter button { grid-column: 1 / -1; }
+  .production-report-filter label:has(select) { grid-column: 1 / -1; }
 }

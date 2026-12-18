@@ -1,5 +1,5 @@
 {% from 'production/_bilingual.html' import bi %}
-<link rel="stylesheet" href="{{ url_for('static', filename='production-scan.css', v='rename-1') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='production-scan.css', v='kind-1') }}">
 <dialog id="production-scanner" aria-labelledby="production-scanner-title"
         data-entry="{{ url_for('production.home') }}" data-job="{{ url_for('production.job', token='QR_TOKEN') }}"
         data-decoder="{{ url_for('static', filename='vendor/jsqr-1.4.0.js') }}">

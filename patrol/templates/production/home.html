@@ -1,5 +1,5 @@
 {% extends 'production/base.html' %}
-{% from 'production/_bilingual.html' import bi %}
+{% from 'production/_bilingual.html' import bi, kind_tag %}
 {% set title = '報工首頁(Trang chủ báo công)' %}
 {% block content %}
 <div class="page-heading"><h1>{{ bi('報工首頁', 'Trang chủ báo công') }}</h1></div>
@@ -14,7 +14,7 @@
     <ul class="production-run-list">
       {% for run in runs %}
       <li>
-        <strong>{{ run.job.name }}</strong>
+        <div><strong>{{ run.job.name }}</strong> {{ kind_tag(run) }}</div>
         <div>{{ bi('上工時間', 'Giờ bắt đầu') }} <time>{{ run.started_at|localtime }}</time></div>
         <div>{{ bi('生產數量', 'Số lượng sản xuất') }} {{ run.planned_quantity|production_quantity }}</div>
         <div>{{ bi('投入人數', 'Số người tham gia') }} {{ run.workers }} {{ bi('人', 'người') }}</div>
@@ -30,7 +30,7 @@
   <h2>{{ bi('選擇品項', 'Chọn mặt hàng') }}</h2>
   {% if jobs %}
     <ul class="production-job-list">
-      {% for item in jobs %}<li><a class="text-link" href="{{ url_for('.job', token=item.token) }}">{{ item.name }}</a></li>{% endfor %}
+      {% for item in jobs %}<li><a class="text-link" href="{{ url_for('.job', token=item.token) }}">{{ item.name }}{{ kind_tag(item) }}</a></li>{% endfor %}
     </ul>
   {% else %}
     <p>{{ bi('尚未建立品項。', 'Chưa có mặt hàng nào.') }}</p>

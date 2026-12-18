@@ -39,15 +39,23 @@ def submitted_time(field, label, original):
 
 
 def editable_values(run):
-    from production import read_quantity, read_workers
+    from production import read_loss_rate, read_quantity, read_workers
 
     if any(key in request.form for key in ("user_id", "status", "deleted_at", "finished_recorded_at")):
         raise ValueError("編輯報工時無法變更人員或報工狀態。")
     raw_job = request.form.get("job_id", "")
-    if (not re.fullmatch(r"[0-9]{1,10}", raw_job) or not 1 <= int(raw_job) <= 2147483647
-            or db.session.get(ProductionJob, int(raw_job)) is None):
+    if (len(request.form.getlist("job_id")) != 1 or not re.fullmatch(r"[0-9]{1,10}", raw_job)
+            or not 1 <= int(raw_job) <= 2147483647):
         raise ValueError("請從清單選擇品項。")
-    values = dict(job_id=int(raw_job), planned_quantity=read_quantity("planned_quantity", "生產數量", positive=True),
+    # Correcting the selected item uses its kind. Ordinary corrections retain the historical kind.
+    job_id = int(raw_job)
+    kind = run.kind if job_id == run.job_id else db.session.scalar(
+        select(ProductionJob.kind).where(ProductionJob.id == job_id).with_for_update(read=True))
+    if not kind:
+        raise ValueError("請從清單選擇品項。")
+    if len(request.form.getlist("expected_kind")) > 1 or request.form.get("expected_kind", run.kind) != kind:
+        raise ValueError("品項種類已變更，請確認種類及下工資料後再儲存。")
+    values = dict(job_id=job_id, kind=kind, planned_quantity=read_quantity("planned_quantity", "生產數量", positive=True),
                   workers=read_workers(), started_at=submitted_time("started_at", "上工時間", run.started_at))
     start = values["started_at"]
     now = utcnow()
@@ -56,7 +64,7 @@ def editable_values(run):
     if start != run.started_at and start > now:
         raise ValueError("上工時間不能晚於目前時間。")
     if run.ended_at is None:
-        if any(key in request.form for key in ("ended_at", "actual_quantity", "defect_quantity")):
+        if any(key in request.form for key in ("ended_at", "actual_quantity", "defect_quantity", "loss_rate")):
             raise ValueError("這筆報工仍在進行中，請從下工表單送出下工資料。")
         if values["job_id"] != run.job_id and db.session.scalar(select(ProductionRun.id).where(
                 ProductionRun.user_id == run.user_id, ProductionRun.job_id == values["job_id"],
@@ -79,7 +87,7 @@ def editable_values(run):
     defects = read_quantity("defect_quantity", "不良數量")
     if defects > actual:
         raise ValueError("不良數量不可超過實際投入量。")
-    return dict(values, ended_at=end, actual_quantity=actual, defect_quantity=defects)
+    return dict(values, ended_at=end, actual_quantity=actual, defect_quantity=defects, loss_rate=read_loss_rate(kind))
 
 
 def maintained_run(run_id, *, admin_delete=False):
@@ -138,7 +146,10 @@ def register_maintenance(bp):
                     raise
                 error = "此品項已有一筆進行中的報工。"
         jobs = db.session.scalars(select(ProductionJob).order_by(ProductionJob.name, ProductionJob.id)).all()
+        selected = next((job for job in jobs if str(job.id) == request.form.get("job_id")), run.job)
+        selected_kind = run.kind if selected.id == run.job_id else selected.kind
         return render_template("production/edit.html", run=run, jobs=jobs, revision=run_revision(run), error=error,
+                               selected=selected, selected_kind=selected_kind,
                                local_datetime=local_datetime, history_url=report_url(run)), 422 if error else 200
 
     @bp.route("/history/<int:run_id>/delete", methods=["GET", "POST"])

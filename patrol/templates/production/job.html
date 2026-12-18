@@ -1,5 +1,5 @@
 {% extends 'production/base.html' %}
-{% from 'production/_bilingual.html' import bi %}
+{% from 'production/_bilingual.html' import bi, kind_tag %}
 {% set title = item.name %}
 {% block content %}
 <div class="page-heading"><h1>{{ item.name }}</h1></div>
@@ -10,7 +10,7 @@
   <ul class="production-run-list">
     {% for other in today_runs %}
     <li>
-      <strong>{{ other.job.name }}</strong>
+      <div><strong>{{ other.job.name }}</strong> {{ kind_tag(other) }}</div>
       <div>{{ bi('上工時間', 'Giờ bắt đầu') }} <time>{{ other.started_at|localtime }}</time></div>
       <div>{{ bi('生產數量', 'Số lượng sản xuất') }} {{ other.planned_quantity|production_quantity }}</div>
       <div>{{ bi('投入人數', 'Số người tham gia') }} {{ other.workers }} {{ bi('人', 'người') }}</div>

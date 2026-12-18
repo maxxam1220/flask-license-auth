@@ -1,3 +1,16 @@
 {% macro bi(zh, vi) -%}
   <span class="production-pair">{{ zh }}<span class="production-vi" lang="vi">({{ vi }})</span></span>
 {%- endmacro %}
+
+{% macro kind_tag(item) -%}
+  <small class="production-kind production-kind-{{ item.kind }}">{{ bi(item.kind_label, item.kind_vi) }}</small>
+{%- endmacro %}
+
+{% macro kind_select(options, selected) -%}
+  <label for="job-kind">{{ bi('種類', 'Loại') }}</label>
+  <select id="job-kind" name="kind" required>
+    {% for key, zh, vi in options %}
+      <option value="{{ key }}"{% if selected == key %} selected{% endif %}>{{ zh }}({{ vi }})</option>
+    {% endfor %}
+  </select>
+{%- endmacro %}

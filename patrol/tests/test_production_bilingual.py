@@ -73,4 +73,5 @@ def test_history_pagination_and_errors_do_not_translate_analytics(application, a
     invalid = client.get("/production/history?date_from=bad")
     assert invalid.status_code == 400 and "Hãy nhập khoảng ngày hợp lệ." in invalid.text
     analysis = client.get("/production/analytics", query_string=filters).text.split("<main")[1].split("</main>")[0]
-    assert "管理分析報表" in analysis and "下一頁" in analysis and 'lang="vi"' not in analysis
+    assert "管理分析報表" in analysis and "下一頁" in analysis and "Trang sau" not in analysis
+    assert "種類(Loại)" in visible(analysis) and "損耗率(Tỷ lệ hao hụt)" in visible(analysis)

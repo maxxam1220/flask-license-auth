@@ -6,6 +6,7 @@ import json
 import math
 import re
 
+from production_models import KIND_LABELS
 from production_reports import DAILY_HEADERS
 
 
@@ -13,9 +14,13 @@ METADATA_KEY = "patrol_production_daily_v1"
 SHEETS_SCOPE = "https://www.googleapis.com/auth/spreadsheets"
 TOKEN_URI = "https://oauth2.googleapis.com/token"
 CELL_COUNT = len(DAILY_HEADERS)
+VERSION = 3
+# v1 contained daily totals in A:I. v2 added elapsed time and individual rows.
+REPORT_WIDTHS = {1: 9, 2: 10, VERSION: CELL_COUNT}
 FORMATS = (
     ("DATE", "yyyy-mm-dd"), None, *([("NUMBER", "#,##0")] * 3),
     *([("NUMBER", "#,##0")] * 3), ("PERCENT", "0.00%"), ("TIME", "[h]:mm:ss"),
+    None, ("PERCENT", "0.00%"),
 )
 QUANTITY_PATTERNS = {"#,##0", "#,##0.0##"}
 
@@ -55,22 +60,25 @@ def _report_rows(rows):
     result = []
     for row in rows:
         if (len(row) != CELL_COUNT or not isinstance(row[0], date) or isinstance(row[0], datetime)
-                or not isinstance(row[1], str) or not row[1]):
+                or not isinstance(row[1], str) or not row[1] or row[10] not in KIND_LABELS.values()):
             raise ValueError("Invalid daily report row.")
+        loss = None if row[11] is None else _number(row[11])
+        if loss is not None and (row[10] != KIND_LABELS["semi"] or row[2] != 1 or not 0 <= loss <= 1):
+            raise ValueError("Invalid production loss rate.")
         day = (row[0] - date(1899, 12, 30)).days
         values = (float(day), row[1], *(_number(value) for value in row[2:6]),
-                  *(None if value is None else _number(value) for value in row[6:]))
+                  *(None if value is None else _number(value) for value in row[6:10]), row[10], loss)
         result.append(values)
     return result
 
 
-def _checkpoint(values, *, legacy=False):
+def _checkpoint(values, *, version=VERSION):
     # Entire rows can be sorted by the spreadsheet's filter without changing ownership.
     records = sorted(json.dumps(row, ensure_ascii=False, separators=(",", ":")) for row in values)
     digest = hashlib.sha256("\n".join(records).encode("utf-8")).hexdigest()
     state = {"rows": len(records), "sha256": digest}
-    if not legacy:
-        state["version"] = 2
+    if version != 1:
+        state["version"] = version
     return json.dumps(state, separators=(",", ":"))
 
 
@@ -109,7 +117,7 @@ def _write_cell(value):
     return {"userEnteredValue": {kind: value}}
 
 
-def _changes(sheet_id, before, after, cells, old_count, migrating):
+def _changes(sheet_id, before, after, cells, old_count, old_width):
     """Group adjacent value changes, leaving other cell properties and outside columns alone."""
     size = max(len(before), len(after))
     blank = (None,) * CELL_COUNT
@@ -133,16 +141,17 @@ def _changes(sheet_id, before, after, cells, old_count, migrating):
             if not style:
                 continue
             changed_quantity = 5 <= col <= 7 and new[col] is not None and new[col] != old[col]
-            duration = col == 9 and (migrating or row >= old_count or old[col] != new[col])
-            if row < old_count and not changed_quantity and not duration:
+            check_unit = col in (9, 11) and (col >= old_width or row >= old_count or old[col] != new[col])
+            if row < old_count and not changed_quantity and not check_unit:
                 continue
             if 5 <= col <= 7 and new[col] is not None and not new[col].is_integer():
                 style = ("NUMBER", "#,##0.0##")
             existing = cells[row][col] if row < len(cells) else {}
             fmt = (existing.get("userEnteredFormat", {}).get("numberFormat")
                    or existing.get("effectiveFormat", {}).get("numberFormat") or {})
-            if not fmt or (duration and fmt.get("pattern") != style[1]) or (changed_quantity and fmt.get("type") == "NUMBER" and
-                           fmt.get("pattern") in QUANTITY_PATTERNS and fmt["pattern"] != style[1]):
+            update_precision = (changed_quantity and fmt.get("type") == "NUMBER"
+                                and fmt.get("pattern") in QUANTITY_PATTERNS and fmt["pattern"] != style[1])
+            if not fmt or update_precision or (check_unit and (fmt.get("type"), fmt.get("pattern")) != style):
                 formats.setdefault((col, style), []).append(row + 1)
 
     updates = []
@@ -200,43 +209,45 @@ class ProductionSheetClient:
         if not sheet or sheet["properties"].get("sheetType") != "GRID":
             raise SheetSyncError("Configured report tab is missing or is not a grid.")
         grid = sheet["properties"]["gridProperties"]
-        if grid["columnCount"] < CELL_COUNT - 1 or grid["rowCount"] < 1:
-            raise SheetSyncError("Report header range is incomplete.")
         markers = [entry for entry in sheet.get("developerMetadata", []) if entry.get("metadataKey") == METADATA_KEY]
         if (len(markers) > 1 or any(entry.get("location", {}).get("sheetId") != self.sheet_id
                 or entry.get("visibility") != "DOCUMENT" for entry in markers)):
             raise SheetSyncError("Unexpected report ownership metadata.")
         marker = markers[0] if markers else None
         old_count = 0
-        migrating = False
+        version = VERSION
         if marker:
             try:
                 state = json.loads(marker["metadataValue"])
                 old_count = state["rows"]
-                migrating = "version" not in state
-                if not migrating and state["version"] != 2:
+                version = state.get("version", 1)
+                if type(version) is not int or version not in REPORT_WIDTHS:
                     raise ValueError
                 if type(old_count) is not int or not 0 <= old_count < grid["rowCount"]:
                     raise ValueError
             except (KeyError, ValueError, TypeError):
                 raise SheetSyncError("Invalid report ownership metadata.") from None
 
+        old_width = REPORT_WIDTHS[version]
+        if grid["columnCount"] < old_width or grid["rowCount"] < 1:
+            raise SheetSyncError("Report header range is incomplete.")
         limit = min(grid["rowCount"], max(old_count, len(desired)) + 1)
         actual_width = min(grid["columnCount"], CELL_COUNT)
-        if migrating and actual_width == CELL_COUNT:
-            # Column J was not owned by the old publisher. Check the entire
-            # column, even if today's records occupy only a few rows.
-            if any(area.get("startColumnIndex", 0) <= 9 < area.get("endColumnIndex", grid["columnCount"])
+        if actual_width > old_width:
+            # Older versions never owned these columns. Check every existing
+            # row of J:L (v1) or K:L (v2), including cells below today's runs.
+            if any(area.get("startColumnIndex", 0) < actual_width and
+                   area.get("endColumnIndex", grid["columnCount"]) > old_width
                    for area in sheet.get("merges", [])):
-                raise SheetSyncError("Cannot take ownership of a merged duration column.")
+                raise SheetSyncError("Cannot take ownership of merged report columns.")
             protection = "userEnteredValue,effectiveValue,note,dataValidation,pivotTable,dataSourceTable,dataSourceFormula"
-            column = self._grid_rows(session, 9, 10, grid["rowCount"], protection)
-            if any(any(cell for cell in row) for row in column):
-                raise SheetSyncError("Existing content in the new duration column.")
+            columns = self._grid_rows(session, old_width, actual_width, grid["rowCount"], protection)
+            if any(any(row) for row in columns):
+                raise SheetSyncError("Existing content in the new report columns.")
         values = self._grid_rows(session, 0, actual_width, limit,
             "userEnteredValue,effectiveValue,userEnteredFormat(numberFormat),effectiveFormat(numberFormat)")
         cells = [(row + [{}] * CELL_COUNT)[:CELL_COUNT] for row in values]
-        expected_headers = (*DAILY_HEADERS[:-1], None) if migrating else DAILY_HEADERS
+        expected_headers = DAILY_HEADERS[:old_width] + (None,) * (CELL_COUNT - old_width)
         if not cells or tuple(_cell_value(c) for c in cells[0]) != expected_headers:
             raise SheetSyncError("Report header does not match the configured columns.")
         cells = cells[1:]
@@ -244,7 +255,7 @@ class ProductionSheetClient:
         new_stamp = _checkpoint(desired)
         if marker:
             owned = before[:old_count]
-            prior_stamp = _checkpoint([row[:-1] for row in owned], legacy=True) if migrating else _checkpoint(owned)
+            prior_stamp = _checkpoint((row[:old_width] for row in owned), version=version)
             if (len(before) < old_count or prior_stamp != marker["metadataValue"]
                     or any(any(v is not None for v in row) for row in before[old_count:])):
                 raise SheetSyncError("Manual changes found in the report range.")
@@ -254,23 +265,34 @@ class ProductionSheetClient:
                 raise SheetSyncError("Existing report cells do not match the initial snapshot.")
             old_count = len(filled)
 
-        # Row counts are significant, including byte-for-byte identical runs.
-        # Keep the user's sort on a no-op; publish changed snapshots in source order.
-        after = before[:old_count] if _checkpoint(before[:old_count]) == new_stamp else desired
+        # Keep user sorting during a pure column extension. Match complete old
+        # rows, including repeated runs, without reordering A:J or their notes.
+        after = desired
+        if (marker and old_width < CELL_COUNT and len(desired) == old_count
+                and _checkpoint((row[:old_width] for row in desired), version=version) == prior_stamp):
+            by_prefix = {}
+            for row in reversed(desired):
+                by_prefix.setdefault(row[:old_width], []).append(row)
+            after = [by_prefix[row[:old_width]].pop() for row in owned]
+        elif _checkpoint(before[:old_count]) == new_stamp:
+            after = before[:old_count]
         requests = []
-        if migrating:
+        if old_width < CELL_COUNT:
             if actual_width < CELL_COUNT:
-                requests.append({"appendDimension": {"sheetId": self.sheet_id, "dimension": "COLUMNS", "length": 1}})
+                requests.append({"appendDimension": {"sheetId": self.sheet_id, "dimension": "COLUMNS",
+                                                     "length": CELL_COUNT - actual_width}})
             header = {"sheetId": self.sheet_id, "startRowIndex": 0, "endRowIndex": 1}
             requests.append({"copyPaste": {
-                "source": dict(header, startColumnIndex=8, endColumnIndex=9),
-                "destination": dict(header, startColumnIndex=9, endColumnIndex=10), "pasteType": "PASTE_FORMAT"}})
-            requests.append({"updateCells": {"start": {"sheetId": self.sheet_id, "rowIndex": 0, "columnIndex": 9},
-                "rows": [{"values": [_write_cell(DAILY_HEADERS[-1])]}], "fields": "userEnteredValue"}})
+                "source": dict(header, startColumnIndex=old_width - 1, endColumnIndex=old_width),
+                "destination": dict(header, startColumnIndex=old_width, endColumnIndex=CELL_COUNT),
+                "pasteType": "PASTE_FORMAT"}})
+            requests.append({"updateCells": {"start": {"sheetId": self.sheet_id, "rowIndex": 0, "columnIndex": old_width},
+                "rows": [{"values": [_write_cell(label) for label in DAILY_HEADERS[old_width:]]}],
+                "fields": "userEnteredValue"}})
         extra = len(after) + 1 - grid["rowCount"]
         if extra > 0:
             requests.append({"appendDimension": {"sheetId": self.sheet_id, "dimension": "ROWS", "length": extra}})
-        requests.extend(_changes(self.sheet_id, before, after, cells, old_count, migrating))
+        requests.extend(_changes(self.sheet_id, before, after, cells, old_count, old_width))
         if not marker and after:
             requests.append({"createDeveloperMetadata": {"developerMetadata": {
                 "metadataKey": METADATA_KEY, "metadataValue": new_stamp, "visibility": "DOCUMENT",

@@ -107,10 +107,12 @@ def test_invalid_report_filters(application, actors_only):
     client = application.test_client()
     login(client, "manager")
     for filters in ({"date_from": "abc"}, {"date_from": "2026-12-11", "date_to": "2026-12-10"},
-                    {"date_to": "9999-12-31"}, {"job_id": "abc"}, {"job_id": "999999999999999999999"}):
+                    {"date_to": "9999-12-31"}, {"job_id": "abc"}, {"job_id": "999999999999999999999"},
+                    {"kind": "unknown"}, {"kind": ["semi", "finished"]}):
         for path in ("history", "analytics", "analytics/export.xlsx"):
             assert client.get(f"/production/{path}", query_string=filters).status_code == 400
     assert client.get("/production/history?run_id=invalid").status_code == 400
+    assert "Hãy chọn loại mặt hàng hợp lệ." in client.get("/production/history?kind=invalid").text
 
 
 def export_link(response):
@@ -127,6 +129,62 @@ def read_export(response):
         return load_workbook(BytesIO(response.get_data()), data_only=False)
     finally:
         response.close()
+
+
+def test_kind_filter_uses_run_snapshot_and_preserves_zero_loss_across_reports(application, records):
+    # This item is currently a finished product. Earlier semi-finished runs
+    # must remain visible under their original kind, including pending work.
+    records["midnight"].kind, records["midnight"].loss_rate = "semi", Decimal("2.50")
+    records["ongoing"].kind = "semi"
+    records["zero"].kind, records["zero"].loss_rate = "semi", Decimal("0")
+    db.session.commit()
+    assert records["job"].kind == "finished"
+    query = {**DAY, "kind": "semi"}
+    client = application.test_client()
+    login(client)
+    with rendered_contexts(application) as rendered:
+        history = client.get("/production/history", query_string=query).text
+        assert [row.id for row in rendered[-1][1]["page"].items] == [records["ongoing"].id, records["midnight"].id]
+        assert "2.50%" in history and "0.00%" not in history
+        assert 'value="semi" selected>半成品(Bán thành phẩm)' in history
+        assert re.sub(r"<[^>]*>", "", history.split("<tbody>")[1]).count("半成品(Bán thành phẩm)") == 2
+        assert "Tỷ lệ hao hụt" in history
+        assert client.get("/production/analytics", query_string=query).status_code == 403
+
+    login(client, "manager")
+    with rendered_contexts(application) as rendered:
+        result = client.get("/production/analytics", query_string=query)
+        assert "共 3 筆 · 已完工 2 筆 · 進行中 1 筆" in result.text
+        assert "2.50%" in result.text and "0.00%" in result.text
+        assert 'value="semi" selected>半成品(Bán thành phẩm)' in result.text
+        assert re.sub(r"<[^>]*>", "", result.text.split("<tbody>")[1]).count("半成品(Bán thành phẩm)") == 3
+        detail = unescape(re.search(r'href="([^"]*/production/history\?[^"]*run_id=[^"]+)"', result.text)[1])
+        assert parse_qs(urlsplit(detail).query)["kind"] == ["semi"]
+        assert "2.50%" in client.get(detail).text
+        assert [r.id for r in rendered[-1][1]["page"].items] == [records["midnight"].id]
+        finished = client.get("/production/analytics", query_string={**DAY, "kind": "finished"})
+        assert [r.id for r in rendered[-1][1]["report"]] == [records["overnight"].id]
+        assert 'value="finished" selected>製成品(Thành phẩm)' in finished.text
+        assert "2.50%" not in finished.text and "0.00%" not in finished.text
+
+    link = export_link(result)
+    assert parse_qs(urlsplit(link).query)["kind"] == ["semi"]
+    book = read_export(client.get(link))
+    try:
+        assert dict(book["查詢條件"].values)["種類"] == "半成品"
+        stats = book["品項統計"]
+        assert "Bán thành phẩm" in stats["K1"].comment.text and "Tỷ lệ hao hụt" in stats["L1"].comment.text
+        assert [row[10:] for row in list(stats.values)[1:]] == [("半成品", .025), ("半成品", 0), ("半成品", None)]
+        assert all(c.data_type == "n" and c.number_format == "0.00%" for c in stats["L"][1:])
+    finally:
+        book.close()
+
+    synced = [row[10:] for row in daily_analytics_rows() if row[0] == date(2026, 12, 10)]
+    assert synced == [("半成品", Decimal(".025")), ("半成品", Decimal(0)), ("半成品", None), ("製成品", None)]
+    records["midnight"].loss_rate = Decimal("100")
+    db.session.commit()
+    assert daily_analytics_rows()[1][11] == Decimal(1)
+    assert "100.00%" in client.get(detail).text
 
 
 def test_xlsx_matches_filters_and_screen_upper_bound_and_applies_corrections(application, records):
@@ -152,17 +210,20 @@ def test_xlsx_matches_filters_and_screen_upper_bound_and_applies_corrections(app
         stats = workbook["品項統計"]
         header, row, ongoing = list(stats.rows)
         assert tuple(cell.value for cell in header) == DAILY_HEADERS
-        assert [cell.value for cell in row[:-2]] == [datetime(2026, 12, 10), "=1+1", 1, 0, 3, 12.345, 8.125, .25]
+        assert [cell.value for cell in row[:8]] == [datetime(2026, 12, 10), "=1+1", 1, 0, 3, 12.345, 8.125, .25]
         assert row[0].is_date and row[1].data_type == "s" and all(cell.data_type == "n" for cell in row[2:9])
         assert row[8].value == pytest.approx(.25 / 8.125) and row[8].number_format == "0.00%"
         assert row[9].number_format == "[h]:mm:ss" and row[9].value == timedelta(minutes=50)
-        assert [cell.value for cell in ongoing] == [datetime(2026, 12, 10), "=1+1", 0, 1, 1, 1.5, None, None, None, None]
-        assert stats.auto_filter.ref == "A1:J3" and stats.freeze_panes == "C2"
+        assert [cell.value for cell in row[10:]] == ["製成品", None]
+        assert [cell.value for cell in ongoing] == [
+            datetime(2026, 12, 10), "=1+1", 0, 1, 1, 1.5, None, None, None, None, "製成品", None]
+        assert stats.auto_filter.ref == "A1:L3" and stats.freeze_panes == "C2"
         meta = {name.value: value for name, value in workbook["查詢條件"].rows}
         for label in ("上工日期起", "上工日期迄"):
             assert meta[label].value == datetime(2026, 12, 10) and meta[label].is_date
         assert meta["匯出時間"].is_date
         assert meta["品項"].data_type == "s" and meta["品項"].value == "=1+1"
+        assert meta["種類"].value == "全部種類"
         assert [meta[k].value for k in ("報工筆數", "已完工筆數", "進行中筆數")] == [2, 1, 1]
     finally:
         workbook.close()
@@ -198,7 +259,7 @@ def test_xlsx_access_control_empty_cutoff_and_zero_output(application, records):
     output = read_export(client.get(path, query_string=empty_day))
     try:
         _, row = list(output["品項統計"].rows)
-        assert [cell.value for cell in row[2:]] == [1, 0, 1, 1, 0, 0, None, timedelta(hours=1)]
+        assert [cell.value for cell in row[2:]] == [1, 0, 1, 1, 0, 0, None, timedelta(hours=1), "製成品", None]
         assert {label: value for label, value in output["查詢條件"].values}["品項"] == "全部品項"
     finally:
         output.close()
@@ -233,16 +294,17 @@ def test_postgres_streams_individual_numeric_values_into_excel(postgres_app):
         db.session.add(ProductionRun(job_id=job.id, user_id=people["inspector"].id, workers=3,
                                      planned_quantity=Decimal("0.125"), actual_quantity=Decimal("0.1"),
                                      defect_quantity=Decimal("0.025"), started_at=datetime(2026, 12, 9, 16),
-                                     ended_at=datetime(2026, 12, 9, 16, 20)))
+                                     ended_at=datetime(2026, 12, 9, 16, 20), kind="semi", loss_rate=Decimal("2.50")))
         db.session.commit()
     client = postgres_app.test_client()
     login(client, "manager")
     report = read_export(client.get("/production/analytics/export.xlsx", query_string=DAY))
     try:
         _, row = list(report["品項統計"].rows)
-        assert [cell.value for cell in row] == [datetime(2026, 12, 10), "#N/A", 1, 0, 3, .125, .1, .025, .25, timedelta(minutes=20)]
+        assert [cell.value for cell in row] == [
+            datetime(2026, 12, 10), "#N/A", 1, 0, 3, .125, .1, .025, .25, timedelta(minutes=20), "半成品", .025]
         assert row[1].data_type == "s"
-        assert row[-2].number_format == "0.00%" and row[-1].number_format == "[h]:mm:ss"
+        assert row[8].number_format == row[11].number_format == "0.00%" and row[9].number_format == "[h]:mm:ss"
     finally:
         report.close()
 
@@ -258,17 +320,18 @@ def test_daily_item_summary_tracks_current_runs_by_local_start_day(request, app_
         rows["job"].name, rows["other"].name = "A 品項", "B 品項"
         rows["overnight"].finished_recorded_at = datetime(2026, 12, 12, 3)
         db.session.commit()
-        assert DAILY_HEADERS == ("日期", "品項", "已完工", "進行中", "投入人次", "生產數量", "實際投入量", "不良數量", "不良率", "工時")
+        assert DAILY_HEADERS == ("日期", "品項", "已完工", "進行中", "投入人次", "生產數量", "實際投入量", "不良數量",
+                                 "不良率", "工時", "種類", "損耗率")
         day9, day10, day11 = (date(2026, 12, n) for n in (9, 10, 11))
         expected = [
-            (day9, "B 品項", 1, 0, 1, 500, 500, 10, Decimal(".02"), 2 / 24),
+            (day9, "B 品項", 1, 0, 1, 500, 500, 10, Decimal(".02"), 2 / 24, "製成品", None),
             (day10, "A 品項", 1, 0, 3, Decimal("12.345"), Decimal("8.5"), Decimal(".25"),
-             Decimal(".25") / Decimal("8.5"), 50 / 1440),
-            (day10, "B 品項", 1, 0, 1, 1, 0, 0, None, 30 / 1440),
-            (day10, "A 品項", 0, 1, 1, Decimal("1.5"), None, None, None, None),
+             Decimal(".25") / Decimal("8.5"), 50 / 1440, "製成品", None),
+            (day10, "B 品項", 1, 0, 1, 1, 0, 0, None, 30 / 1440, "製成品", None),
+            (day10, "A 品項", 0, 1, 1, Decimal("1.5"), None, None, None, None, "製成品", None),
             (day10, "A 品項", 1, 0, 2, Decimal("2.655"), Decimal("1.5"), Decimal(".25"),
-             Decimal(".25") / Decimal("1.5"), 30 / 1440),
-            (day11, "B 品項", 0, 1, 1, 200, None, None, None, None),
+             Decimal(".25") / Decimal("1.5"), 30 / 1440, "製成品", None),
+            (day11, "B 品項", 0, 1, 1, 200, None, None, None, None, "製成品", None),
         ]
         assert daily_analytics_rows() == expected
 
@@ -280,9 +343,10 @@ def test_daily_item_summary_tracks_current_runs_by_local_start_day(request, app_
         rows["overnight"].actual_quantity = Decimal("2.5")
         db.session.commit()
         expected = [
-            (date(2025, 1, 1), "A 品項", 0, 1, 1, Decimal("3.125"), None, None, None, None),
+            (date(2025, 1, 1), "A 品項", 0, 1, 1, Decimal("3.125"), None, None, None, None, "製成品", None),
             expected[0], expected[2],
-            (day10, "A 品項", 1, 0, 2, Decimal("2.655"), Decimal("2.5"), Decimal(".25"), Decimal(".1"), 30 / 1440),
+            (day10, "A 品項", 1, 0, 2, Decimal("2.655"), Decimal("2.5"), Decimal(".25"), Decimal(".1"), 30 / 1440,
+             "製成品", None),
             expected[-1],
         ]
         synced = daily_analytics_rows()
@@ -316,11 +380,15 @@ def test_paged_runs_keep_duplicate_rows_total_counts_and_elapsed_work_time(appli
     db.session.commit()
     synced = daily_analytics_rows()
     assert len(synced) == 52
-    assert synced[:50] == [(date(2026, 12, 10), job.name, 1, 0, 5, 10, 8, 2, Decimal(".25"), 2 / 24)] * 50
-    assert synced[50][-1] is None and synced[51][-1] == (28 * 3600 + 1) / 86400
+    assert synced[:50] == [(date(2026, 12, 10), job.name, 1, 0, 5, 10, 8, 2, Decimal(".25"), 2 / 24, "製成品", None)] * 50
+    assert synced[50][9] is None and synced[51][9] == (28 * 3600 + 1) / 86400
 
     client = application.test_client()
     login(client, "manager")
+    for path in ("history", "analytics"):
+        html = client.get(f"/production/{path}", query_string={**DAY, "kind": "finished"}).text
+        next_page = unescape(re.search(r'rel="next" href="([^"]+)"', html)[1])
+        assert parse_qs(urlsplit(next_page).query)["kind"] == ["finished"]
     for number, expected in ((1, runs), (2, [pending, long_run])):
         with rendered_contexts(application) as rendered:
             assert client.get("/production/analytics", query_string={**DAY, "page": number}).status_code == 200
@@ -334,7 +402,7 @@ def test_paged_runs_keep_duplicate_rows_total_counts_and_elapsed_work_time(appli
     try:
         stats = list(export["品項統計"].values)
         assert len(stats) == 53 and stats[1:51] == [stats[1]] * 50
-        assert [r[-1] for r in (stats[1], stats[51], stats[52])] == [
+        assert [r[9] for r in (stats[1], stats[51], stats[52])] == [
             timedelta(hours=2), None, timedelta(hours=28, seconds=1)]
     finally:
         export.close()

@@ -1,0 +1,16 @@
+{% set semi = selected_kind == 'semi' %}
+<div class="production-loss" id="loss-field"{% if not semi %} hidden{% endif %}>
+  <label for="loss-rate">{{ bi('損耗率', 'Tỷ lệ hao hụt') }}</label>
+  <div class="production-loss-input">
+    <input id="loss-rate" type="text" inputmode="decimal" autocomplete="off"
+           {% if semi %}name="loss_rate"{% else %}disabled{% endif %}
+           value="{{ request.form.get('loss_rate', (run.loss_rate or 0)|production_quantity) }}"
+           pattern="{{ loss_pattern }}" required title="{{ t(loss_error) }}" aria-describedby="loss-help">
+    <span aria-hidden="true">%</span>
+  </div>
+  <small id="loss-help" class="production-help" aria-live="polite">
+    <span id="loss-example">{{ bi('例如 2.5% 請填 2.5，不用輸入 %。', 'Ví dụ 2.5% chỉ nhập 2.5, không nhập dấu %.') }}</span>
+    <span id="loss-error" class="alert-error" hidden>{{ t(loss_error) }}</span>
+  </small>
+</div>
+<script defer src="{{ url_for('static', filename='production-loss.js', v='kind-1') }}"></script>

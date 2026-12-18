@@ -1,6 +1,6 @@
 {% extends 'production/base.html' %}
 {% from '_ui.html' import csrf, icon %}
-{% from 'production/_bilingual.html' import bi %}
+{% from 'production/_bilingual.html' import bi, kind_tag, kind_select %}
 {% set title = '品項與 QR Code(Mặt hàng và mã QR)' %}
 {% block content %}
   <div class="page-heading"><h1>{{ bi('品項與 QR Code', 'Mặt hàng và mã QR') }}</h1></div>
@@ -8,9 +8,12 @@
     <h2>{{ bi('新增品項', 'Thêm mặt hàng') }}</h2>
     <form method="post" class="production-qr-create">
       {{ csrf() }}
-      <label for="job-name">{{ bi('品項名稱', 'Tên mặt hàng') }}</label>
-      <div><input id="job-name" name="name" maxlength="{{ name_limit }}" required>
-      <button class="button button-primary" type="submit">{{ icon('plus') }}{{ bi('新增品項', 'Thêm mặt hàng') }}</button></div>
+      <div>
+        <label for="job-name">{{ bi('品項名稱', 'Tên mặt hàng') }}</label>
+        <input id="job-name" name="name" maxlength="{{ name_limit }}" required>
+      </div>
+      <div>{{ kind_select(kind_options, 'semi' if request.args.get('kind') == 'semi' else 'finished') }}</div>
+      <button class="button button-primary" type="submit">{{ icon('plus') }}{{ bi('新增品項', 'Thêm mặt hàng') }}</button>
     </form>
   </section>
   <section class="panel production-qr-panel">
@@ -23,10 +26,11 @@
         {% for job in jobs %}
           <li>
             <input type="checkbox" name="label" value="{{ job.id }}" aria-label="勾選 {{ job.name }}(Chọn {{ job.name }})">
-            <a class="production-job-link" href="{{ url_for('.job', token=job.token) }}">{{ job.name }}</a>
+            <div><a class="production-job-link" href="{{ url_for('.job', token=job.token) }}">{{ job.name }}</a>
+              {{ kind_tag(job) }}</div>
             <div class="production-qr-actions">
-              {% if can_rename_job(current_user, job) %}
-                <a class="button button-secondary" aria-label="編輯名稱 {{ job.name }}(Đổi tên {{ job.name }})" href="{{ url_for('.edit_job', job_id=job.id) }}">{{ bi('編輯名稱', 'Đổi tên') }}</a>
+              {% if can_edit_job(current_user, job) %}
+                <a class="button button-secondary" aria-label="編輯品項 {{ job.name }}(Chỉnh sửa mặt hàng {{ job.name }})" href="{{ url_for('.edit_job', job_id=job.id) }}">{{ bi('編輯品項', 'Chỉnh sửa') }}</a>
               {% endif %}
               <a class="button button-secondary" aria-label="單印 {{ job.name }} 的 QR Code(In riêng mã QR của {{ job.name }})" href="{{ url_for('.print_qr', job_id=job.id) }}">{{ icon('print') }}{{ bi('單印', 'In riêng') }}</a>
             </div>

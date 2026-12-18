@@ -21,8 +21,12 @@
   {% if error %}<p class="flash flash-error" role="alert">{{ t(error) }}</p>{% endif %}
   <form method="post" class="production-entry-form">
     {{ csrf() }}<input type="hidden" name="revision" value="{{ revision }}">
-    <label>{{ bi('品項', 'Mặt hàng') }}<select name="job_id" required>
-      {% for job in jobs %}<option value="{{ job.id }}"{% if job.id|string == request.form.get('job_id', run.job_id|string) %} selected{% endif %}>{{ job.name }}</option>{% endfor %}
+    <input type="hidden" name="expected_kind" value="{{ selected_kind }}">
+    <label>{{ bi('品項', 'Mặt hàng') }}<select name="job_id" id="edit-job" required>
+      {% for job in jobs %}
+        {% set record = run if job.id == run.job_id else job %}
+        <option value="{{ job.id }}" data-kind="{{ record.kind }}"{% if job.id == selected.id %} selected{% endif %}>{{ job.name }} · {{ record.kind_label }}({{ record.kind_vi }})</option>
+      {% endfor %}
     </select></label>
     {{ amount('planned_quantity', bi('生產數量', 'Số lượng sản xuất'), run.planned_quantity, '0.001') }}
     <label>{{ bi('投入人數', 'Số người tham gia') }}<input type="number" inputmode="numeric" name="workers" min="1" max="2147483647" step="1" required value="{{ request.form.get('workers', run.workers) }}"></label>
@@ -31,6 +35,14 @@
       {{ stamp('ended_at', bi('下工時間', 'Giờ kết thúc'), run.ended_at) }}
       {{ amount('actual_quantity', bi('實際投入量', 'Số lượng đầu vào thực tế'), run.actual_quantity, '0') }}
       {{ amount('defect_quantity', bi('不良數量', 'Số lượng lỗi'), run.defect_quantity, '0') }}
+      {% if run.kind == 'semi' or jobs|selectattr('kind', 'equalto', 'semi')|list %}
+        {% include 'production/_loss_rate.html' %}
+        {% if run.loss_rate is not none %}
+          <p id="loss-warning" class="flash flash-warning" role="status"{% if selected_kind == 'semi' %} hidden{% endif %}>{{ bi('改成製成品後，儲存時會清除這筆報工的損耗率。', 'Nếu đổi sang thành phẩm, tỷ lệ hao hụt của bản ghi này sẽ bị xóa khi lưu.') }}</p>
+        {% endif %}
+      {% endif %}
+    {% else %}
+      <script defer src="{{ url_for('static', filename='production-loss.js', v='kind-1') }}"></script>
     {% endif %}
     <div class="production-form-actions">
       <button type="submit" class="button button-primary">{{ bi('儲存變更', 'Lưu thay đổi') }}</button>

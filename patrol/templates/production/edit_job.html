@@ -1,20 +1,24 @@
 {% extends 'production/base.html' %}
 {% from '_ui.html' import csrf %}
-{% from 'production/_bilingual.html' import bi %}
-{% set title = '編輯品項名稱(Đổi tên mặt hàng)' %}
+{% from 'production/_bilingual.html' import bi, kind_select %}
+{% set title = '編輯品項(Chỉnh sửa mặt hàng)' %}
 {% block content %}
-<div class="page-heading"><h1>{{ bi('編輯品項名稱', 'Đổi tên mặt hàng') }}</h1></div>
+<div class="page-heading"><h1>{{ bi('編輯品項', 'Chỉnh sửa mặt hàng') }}</h1></div>
 <section class="panel">
   <h2>{{ job.name }}</h2>
-  <p>{{ bi('原 QR Code 可繼續使用。進行中和歷史報工、分析報表及雲端試算表都會顯示新名稱。',
-           'Mã QR cũ vẫn dùng được. Tên mới sẽ hiển thị trong các lần báo công đang thực hiện, lịch sử báo công, báo cáo phân tích và bảng tính trực tuyến.') }}</p>
+  <p>{{ bi('原 QR Code 可繼續使用。改名會同步更新歷史報工和雲端報表。',
+           'Mã QR cũ vẫn dùng được. Tên mới sẽ được cập nhật trong lịch sử báo công và báo cáo trực tuyến.') }}</p>
   {% if error %}<p class="flash flash-error" role="alert">{{ t(error) }}</p>{% endif %}
   <form method="post" class="production-entry-form">
     {{ csrf() }}
     <input type="hidden" name="original_name" value="{{ request.form.get('original_name', job.name) }}">
+    <input type="hidden" name="original_kind" value="{{ job.kind }}">
     <label for="job-name">{{ bi('品項名稱', 'Tên mặt hàng') }}</label>
     <input id="job-name" name="name" maxlength="{{ name_limit }}" required
            value="{{ request.form.get('name', job.name) }}">
+    {{ kind_select(kind_options, request.form.get('kind', job.kind)) }}
+    <small class="production-help">{{ bi('新種類從下一次上工生效，進行中及歷史報工維持原種類。',
+        'Loại mới áp dụng từ lần bắt đầu tiếp theo. Các lần đang thực hiện và đã kết thúc vẫn giữ loại cũ.') }}</small>
     <div class="production-form-actions">
       <button type="submit" class="button button-primary">{{ bi('儲存變更', 'Lưu thay đổi') }}</button>
       <a class="button button-secondary" href="{{ url_for('.qrs') }}">{{ bi('取消', 'Hủy') }}</a>

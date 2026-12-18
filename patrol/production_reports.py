@@ -7,10 +7,16 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import joinedload
 
 from models import TAIPEI, db
-from production_models import ProductionJob, ProductionRun
+from production_models import KIND_LABELS, KIND_OPTIONS, ProductionJob, ProductionRun
 
 
-DAILY_HEADERS = ("日期", "品項", "已完工", "進行中", "投入人次", "生產數量", "實際投入量", "不良數量", "不良率", "工時")
+# Keep the first ten columns stable for existing spreadsheets.
+DAILY_HEADERS = ("日期", "品項", "已完工", "進行中", "投入人次", "生產數量", "實際投入量", "不良數量", "不良率", "工時",
+                 "種類", "損耗率")
+HEADER_NOTES = {
+    "種類": "種類(Loại)\n製成品(Thành phẩm)\n半成品(Bán thành phẩm)",
+    "損耗率": "損耗率(Tỷ lệ hao hụt)\n僅半成品下工時填寫。\nChỉ nhập khi kết thúc công việc với bán thành phẩm.",
+}
 
 
 def can_manage_reports(user):
@@ -37,6 +43,13 @@ def _report_selection(*, show_choices=True):
 
     filters = {"date_from": first.isoformat(), "date_to": last.isoformat()}
     conditions = [ProductionRun.deleted_at.is_(None), ProductionRun.started_at >= start, ProductionRun.started_at < stop]
+    # A single item can have runs of both kinds after its settings change.
+    kind = request.args.get("kind")
+    if len(request.args.getlist("kind")) > 1 or (kind and kind not in KIND_LABELS):
+        abort(400, description="請選擇有效的品項種類。")
+    if kind:
+        filters["kind"] = kind
+        conditions.append(ProductionRun.kind == kind)
     jobs_query = select(ProductionJob.id, ProductionJob.name)
     if not can_manage_reports(g.user):
         conditions.append(ProductionRun.user_id == g.user.id)
@@ -92,12 +105,20 @@ def defect_rate(run):
     return run.defect_quantity / run.actual_quantity if run.actual_quantity else None
 
 
+def loss_ratio(run):
+    """Convert the entered percentage points to a fraction only for applicable runs."""
+    if run.kind != "semi" or run.ended_at is None or run.loss_rate is None:
+        return None
+    return run.loss_rate / 100
+
+
 def _analytics_row(run):
     day = run.started_at.replace(tzinfo=timezone.utc).astimezone(TAIPEI).date()
     finished = run.ended_at is not None
     seconds = _work_seconds(run)
     return (day, run.job.name, int(finished), int(not finished), run.workers, run.planned_quantity,
-            run.actual_quantity, run.defect_quantity, defect_rate(run), seconds / 86400 if finished else None)
+            run.actual_quantity, run.defect_quantity, defect_rate(run), seconds / 86400 if finished else None,
+            run.kind_label, loss_ratio(run))
 
 
 def daily_analytics_rows():
@@ -110,6 +131,7 @@ def daily_analytics_rows():
 def _analytics_download(filters, jobs, rows):
     from openpyxl import Workbook
     from openpyxl.cell import WriteOnlyCell
+    from openpyxl.comments import Comment
     from openpyxl.utils import get_column_letter
     from issue_export import HEADING, NAVY
 
@@ -124,6 +146,8 @@ def _analytics_download(filters, jobs, rows):
             result.data_type = "s"
         if heading:
             result.font, result.fill = HEADING, NAVY
+            if value in HEADER_NOTES:
+                result.comment = Comment(HEADER_NOTES[value], "製造報工", width=250, height=95)
         if number_format:
             result.number_format = number_format
         return result
@@ -134,18 +158,18 @@ def _analytics_download(filters, jobs, rows):
         return cell(stats, value, number_format="#,##0" if value == value.to_integral_value() else "#,##0.0##")
 
     stats.freeze_panes = "C2"
-    for i, width in enumerate((14, 40, 14, 14, 16, 20, 20, 20, 14, 16), 1):
+    for i, width in enumerate((14, 40, 14, 14, 16, 20, 20, 20, 14, 16, 14, 14), 1):
         stats.column_dimensions[get_column_letter(i)].width = width
     stats.append([cell(stats, label, heading=True) for label in DAILY_HEADERS])
     runs = finished = 0
     for run in rows:
-        day, name, done, active, workers, planned, actual, defects, rate, duration = _analytics_row(run)
+        day, name, done, active, workers, planned, actual, defects, rate, duration, kind, loss = _analytics_row(run)
         stats.append([cell(stats, day, number_format="yyyy-mm-dd"), cell(stats, name), done, active, workers,
                       quantity(planned), quantity(actual), quantity(defects), cell(stats, rate, number_format="0.00%"),
-                      cell(stats, duration, number_format="[h]:mm:ss")])
+                      cell(stats, duration, number_format="[h]:mm:ss"), kind, cell(stats, loss, number_format="0.00%")])
         runs += 1
         finished += done
-    stats.auto_filter.ref = f"A1:J{runs + 1}"
+    stats.auto_filter.ref = f"A1:{get_column_letter(len(DAILY_HEADERS))}{runs + 1}"
 
     criteria.column_dimensions["A"].width = 22
     criteria.column_dimensions["B"].width = 86
@@ -153,6 +177,7 @@ def _analytics_download(filters, jobs, rows):
     for key, label in (("date_from", "上工日期起"), ("date_to", "上工日期迄")):
         criteria.append([label, cell(criteria, date.fromisoformat(filters[key]), number_format="yyyy-mm-dd")])
     criteria.append(["品項", cell(criteria, jobs[0].name if filters.get("job_id") else "全部品項")])
+    criteria.append(["種類", KIND_LABELS.get(filters.get("kind"), "全部種類")])
     criteria.append(["匯出時間", cell(criteria, datetime.now(TAIPEI).replace(tzinfo=None), number_format="yyyy-mm-dd hh:mm:ss")])
     criteria.append(["報工筆數", runs])
     criteria.append(["已完工筆數", finished])
@@ -160,6 +185,7 @@ def _analytics_download(filters, jobs, rows):
     criteria.append(["日期歸屬", "所有作業歸入上工日，包含跨日作業。"])
     criteria.append(["數量統計", "投入人次與生產數量包含進行中的作業。實際投入量與不良數量僅計入已完工作業。"])
     criteria.append(["不良率", "每筆報工的不良數量除以實際投入量。實際投入量為零或尚未下工時留白。"])
+    criteria.append(["損耗率", "半成品下工時填寫的百分比。製成品與進行中的紀錄留白。"])
     criteria.append(["工時", "每筆報工從上工到實際下工的經過時間，以秒為單位四捨五入。進行中的紀錄留白。"])
     criteria.append(["資料範圍", "沿用查詢時的報工編號上限，採用匯出時最新更正資料，排除已刪除紀錄。"])
     criteria.append(["報工編號上限", filters["through_id"]])
@@ -192,7 +218,8 @@ def register_reports(bp):
         ).order_by(ProductionRun.started_at.desc(), ProductionRun.id.desc())
         page = db.paginate(query, page=_positive_id(request.args.get("page", "1")), per_page=50)
         return render_template("production/history.html", title="報工查詢", jobs=jobs,
-                               filters=filters, page=page, manager=can_manage_reports(g.user))
+                               filters=filters, page=page, manager=can_manage_reports(g.user),
+                               kind_options=KIND_OPTIONS, loss_ratio=loss_ratio)
 
     @bp.get("/analytics")
     @bp.get("/analytics/export.xlsx", endpoint="export_analytics")
@@ -211,4 +238,5 @@ def register_reports(bp):
         page.total = runs
         return render_template("production/analytics.html", title="管理分析報表", jobs=jobs,
                                filters=filters, report=page.items, page=page, through_id=filters["through_id"],
-                               runs=runs, finished=finished, work_duration=work_duration, defect_rate=defect_rate)
+                               runs=runs, finished=finished, work_duration=work_duration, defect_rate=defect_rate,
+                               kind_options=KIND_OPTIONS, loss_ratio=loss_ratio)
