@@ -1,5 +1,7 @@
 from datetime import datetime
 from decimal import Decimal
+from html import unescape
+from urllib.parse import parse_qs, urlsplit
 import json
 import re
 
@@ -166,3 +168,37 @@ def test_stale_write_rolls_back_audit_and_values(application, records, monkeypat
     db.session.refresh(finished)
     assert finished.workers == 2 and employee_revision(owner.id) == initial
     assert db.session.scalars(select(AuditLog).where(AuditLog.action == "production_run_edited")).all() == []
+
+
+@pytest.mark.parametrize("action", ["edit", "delete"])
+def test_history_context_preserved_on_cancel_and_save(application, records, action):
+    _, job, _, run, other = records
+    client = application.test_client()
+    login(client, "manager" if action == "delete" else "inspector")
+    filters = dict(date_from="2026-02-01", date_to="2026-02-05", kind="finished",
+                   job_id=str(job.id), through_id=str(other.id), page="1")
+    query = dict(filters, next="/dashboard", extra="anything")
+    url = path(run, action)
+    page = client.get(url, query_string=query)
+    cancel = unescape(re.search(r'href="(/production/history\?[^"]+)"', page.text)[1])
+    fields = {"revision": revision(page)} if action == "delete" else dict(edit_fields(client, run), workers="5")
+    result = client.post(url, query_string=query, data=fields)
+    assert result.status_code == 303
+    for destination in (cancel, result.location):
+        parsed = urlsplit(destination)
+        assert parsed.path == "/production/history"
+        assert {k: v[0] for k, v in parse_qs(parsed.query).items()} == filters
+        assert client.get(destination).status_code == 200
+
+
+def test_changing_last_item_does_not_return_worker_to_inaccessible_filter(application, records):
+    _, job, other, run, pending = records
+    pending.deleted_at = END
+    db.session.commit()
+    client = application.test_client()
+    login(client)
+    filters = dict(DAY, job_id=job.id, through_id=run.id, page=1)
+    result = client.post(path(run, "edit"), query_string=filters,
+                         data=dict(edit_fields(client, run), job_id=other.id))
+    assert result.status_code == 303 and "job_id=" not in result.location
+    assert client.get(result.location).status_code == 200

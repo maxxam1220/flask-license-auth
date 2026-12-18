@@ -1,6 +1,7 @@
 {% from 'production/_bilingual.html' import bi %}
-<link rel="stylesheet" href="{{ url_for('static', filename='production-scan.css', v='kind-1') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='production-scan.css', v='scan-2') }}">
 <dialog id="production-scanner" aria-labelledby="production-scanner-title"
+        {% if error and request.method == 'POST' %}data-draft="1"{% endif %}
         data-entry="{{ url_for('production.home') }}" data-job="{{ url_for('production.job', token='QR_TOKEN') }}"
         data-decoder="{{ url_for('static', filename='vendor/jsqr-1.4.0.js') }}">
   <div class="production-scanner-head">
@@ -12,4 +13,4 @@
   <button type="button" data-scan-retry hidden>{{ bi('重新開啟相機', 'Mở lại camera') }}</button>
   <p>也可使用手機內建相機掃描，或<a href="{{ url_for('production.qrs') }}">從清單選擇品項</a>。<span class="production-vi" lang="vi">(Bạn cũng có thể quét bằng camera điện thoại hoặc <a href="{{ url_for('production.qrs') }}">chọn mặt hàng từ danh sách</a>.)</span></p>
 </dialog>
-<script defer src="{{ url_for('static', filename='production-scan.js', v='vi-1') }}"></script>
+<script defer src="{{ url_for('static', filename='production-scan.js', v='scan-2') }}"></script>

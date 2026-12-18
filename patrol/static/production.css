@@ -42,7 +42,27 @@ body.production-site { display: block; min-height: 100vh; margin: 0; background:
 .production-loss-input { position: relative; }
 .production-entry-form .production-loss-input input[type=text] { width: 100%; padding-inline-end: 3rem; font-size: max(16px, 1rem); }
 .production-loss-input span { position: absolute; right: 1rem; top: 50%; transform: translateY(-50%); font-weight: 650; color: #496353; pointer-events: none; }
-.production-loss-input input[aria-invalid=true] { outline: 2px solid #a8281a; }
+.production-entry-form input[aria-invalid=true] { outline: 2px solid #a8281a; }
+.production-entry-form[aria-busy] .button-primary { opacity: .7; cursor: progress; }
+.production-run-summary h2 { margin: 0 0 .6rem; }
+.production-run-summary, .production-run-panel form { min-width: 0; }
+.production-run-summary .production-run-details { margin: .85rem 0 .5rem; }
+.production-run-panel .production-entry-form { max-width: none; }
+.production-run-panel .production-entry-form input { width: 100%; }
+.production-run-panel .production-end-time p { margin: 0 0 .4rem; }
+.production-entry-form #edit-kind { margin: 0; }
+@media (min-width: 860px) {
+ .production-run-panel { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 2rem; align-items: start; }
+ .production-run-panel .production-entry-form { padding-left: 2rem; border-left: 1px solid #dae2df; }
+ .production-run-summary .production-vi { display: block; margin-inline-start: 0; }
+ .production-run-summary dd .production-vi { display: inline; margin-inline-start: .25em; }
+ .production-run-summary .production-run-details { margin-top: 1.4rem; gap: 1.1rem .9rem; }
+}
+@media (max-width: 859px) {
+ .production-run-summary { padding-bottom: .55rem; margin-bottom: .35rem; border-bottom: 1px solid #dae2df; }
+ .production-run-summary .production-run-details { font-size: .94rem; gap: .45rem .6rem; }
+ .production-run-summary .production-run-details dt .production-vi { font-size: .82rem; }
+}
 .production-main :is(h1,h2,strong,.text-link) { overflow-wrap: anywhere; }
 .production-main .alert-error { color: #932c28; font-weight: 600; }
 .production-main input[type=number] { font-size: max(16px, 1rem); }

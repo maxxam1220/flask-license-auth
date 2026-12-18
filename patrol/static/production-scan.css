@@ -11,7 +11,7 @@
 .production-qr-list input[type="checkbox"] { width: 1.2rem; height: 1.2rem; min-height: 0; margin: 0; }
 .production-qr-list li:last-child { border: none; }
 .production-qr-actions { display: flex; gap: .5rem; justify-content: end; }
-.production-job-link { overflow-wrap: anywhere; }
+.production-job-link { overflow-wrap: anywhere; white-space: break-spaces; }
 #production-scanner { box-sizing: border-box; width: min(31rem, 94vw); max-height: 90vh; overflow: auto; border: 0; border-radius: .8rem; padding: 1.1rem; color: #193333; }
 #production-scanner::backdrop { background: rgb(8 18 24 / .7); }
 .production-scanner-head { display: flex; align-items: center; justify-content: space-between; gap: .75rem; margin-bottom: .9rem; }
@@ -41,8 +41,9 @@
   width: 50mm; height: 50mm; padding: 1mm; border: .2mm dashed #a1a1a1; background: white; color: black;
   font: 600 9pt/1.08 system-ui, sans-serif; text-align: center; break-inside: avoid;
 }
-.production-print-label img { display: block; flex: none; width: 36mm; height: 36mm; image-rendering: pixelated; }
-.production-print-label a { display: block; max-width: 100%; text-decoration: none; color: inherit; line-break: anywhere; overflow-wrap: anywhere; }
+/* Leave room for unusually wide names without stretching the QR or spilling into the next label. */
+.production-print-label img { display: block; flex: 0 1 auto; min-height: 20mm; object-fit: contain; width: 36mm; height: 36mm; image-rendering: pixelated; }
+.production-print-label a { display: block; flex: none; max-width: 100%; text-decoration: none; color: inherit; line-break: anywhere; overflow-wrap: anywhere; white-space: break-spaces; }
 .production-print-label.label-medium { font-size: 7.5pt; }
 .production-print-label.label-medium img { width: 32mm; height: 32mm; }
 .production-print-label.label-dense { font-size: 6.5pt; }

@@ -423,3 +423,66 @@ def test_history_run_id_obeys_ownership_date_and_cutoff(application, records):
     with rendered_contexts(application) as rendered:
         assert client.get("/production/history", query_string={**DAY, "run_id": own_id}).status_code == 200
         assert not rendered[-1][1]["page"].items
+
+
+def test_defect_percentage_rounds_half_up_without_losing_precision_in_exports(application, records):
+    run = records["midnight"]
+    run.actual_quantity, run.defect_quantity = Decimal("800"), Decimal("1")
+    db.session.commit()
+    client = application.test_client()
+    login(client, "manager")
+    report = client.get("/production/analytics", query_string=DAY)
+    assert 'data-label="不良率">0.13%</td>' in report.text
+    assert daily_analytics_rows()[1][8] == Decimal("0.00125")
+    book = read_export(client.get(export_link(report)))
+    try:
+        defect = book["品項統計"]["I2"]
+        assert defect.value == .00125 and defect.number_format == "0.00%"
+    finally:
+        book.close()
+
+
+def test_history_actions_keep_selection_and_stale_last_page_recovers_after_deletion(application, actors_only):
+    user = actors_only["manager"]
+    job = ProductionJob(name="報工分頁", created_by_id=user.id)
+    db.session.add(job)
+    db.session.flush()
+    start = datetime(2026, 12, 10, 5)
+
+    def finished():
+        return ProductionRun(job=job, user=user, started_at=start, ended_at=start, planned_quantity=1,
+                             workers=1, actual_quantity=1, defect_quantity=0, kind="semi", loss_rate=0)
+
+    rows = [finished() for _ in range(51)]
+    db.session.add_all(rows)
+    db.session.commit()
+    client = application.test_client()
+    login(client, "manager")
+    filters = {**DAY, "job_id": str(job.id), "kind": "semi"}
+    links = []
+    for path in ("history", "analytics"):
+        html = client.get(f"/production/{path}", query_string=filters).text
+        links.append(unescape(re.search(r'rel="next" href="([^"]+)"', html)[1]))
+    expected = {**filters, "through_id": str(rows[-1].id), "page": "2"}
+    for extra in ({}, {"run_id": rows[0].id, "page": "1"}):
+        page = client.get("/production/history", query_string={**expected, **extra})
+        for action in ("edit", "delete"):
+            href = unescape(re.search(rf'href="([^"]+/history/{rows[0].id}/{action}\?[^"]+)"', page.text)[1])
+            assert parse_qs(urlsplit(href).query) == {k: [v] for k, v in {**expected, "page": extra.get("page", "2")}.items()}
+
+    rows[0].deleted_at = start
+    newer = finished()
+    db.session.add(newer)
+    db.session.commit()
+    for link in links:
+        with rendered_contexts(application) as rendered:
+            assert client.get(link).status_code == 200
+            page = rendered[-1][1]["page"]
+            assert (page.page, page.total, page.pages) == (1, 50, 1)
+            assert {r.id for r in page.items} == {r.id for r in rows[1:]}
+    for row in rows:
+        row.deleted_at = start
+    db.session.commit()
+    for link in links:
+        result = client.get(link)
+        assert result.status_code == 200 and "沒有符合條件" in result.text

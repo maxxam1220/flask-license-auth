@@ -203,6 +203,51 @@ def test_finish_after_moving_loss_restores_percent_and_duration_in_correct_colum
     assert kind == value("半成品") and not client.sync([FIRST, complete])
 
 
+@pytest.mark.parametrize("move", [False, True])
+def test_append_and_finish_keep_sorted_rows_with_duplicates_and_notes(target, move):
+    client, api = target
+    rows = [FIRST, THIRD, FIRST]
+    assert client.sync(rows)
+    if move:
+        for row in api.grid:
+            row.insert(9, row.pop(11))
+    api.grid[1], api.grid[2] = api.grid[2], api.grid[1]
+    api.grid[1][1]["note"] = "青蔥備註"
+    api.grid[2][12] = value("第一筆的備註")
+    original = deepcopy(api.grid)
+    assert client.sync([*rows, SECOND])
+    assert api.grid[:4] == original
+    assert api.grid[4][1] == value("香蕉")
+    complete = (*SECOND[:2], 1, 0, 2, 12, 12, 0, 0, Decimal(".125"), "半成品", 0)
+    assert client.sync([*rows, complete])
+    assert api.grid[:4] == original
+    assert api.grid[4][9 if move else 11]["userEnteredValue"] == {"numberValue": 0}
+    assert not client.sync([*rows, complete])
+    # A changed duplicate count must never be mistaken for an unchanged sorted prefix.
+    changed = [FIRST, THIRD, THIRD, complete, SECOND]
+    assert client.sync(changed)
+    assert [r[1]["userEnteredValue"]["stringValue"] for r in api.grid[1:]] == [row[1] for row in changed]
+    assert not client.sync(changed)
+
+
+@pytest.mark.parametrize("move", [False, True])
+def test_defect_percentage_keeps_units_when_finishing_on_preformatted_rows(target, move):
+    client, api = target
+    assert client.sync([SECOND, SECOND])
+    if move:
+        for row in api.grid:
+            row.insert(9, row.pop(11))
+    api.grid[1][8]["userEnteredFormat"]["numberFormat"] = {"type": "NUMBER", "pattern": "0.00"}
+    custom = {"type": "PERCENT", "pattern": "0.000%"}
+    api.grid[2][8]["userEnteredFormat"]["numberFormat"] = deepcopy(custom)
+    complete = (*SECOND[:2], 1, 0, 2, 12, 20, 1, .05, .125, "半成品", 0)
+    assert client.sync([complete, complete])
+    assert api.grid[1][8]["userEnteredValue"] == {"numberValue": .05}
+    assert api.grid[1][8]["userEnteredFormat"]["numberFormat"] == {"type": "PERCENT", "pattern": "0.00%"}
+    assert api.grid[2][8]["userEnteredFormat"]["numberFormat"] == custom
+    assert not client.sync([complete, complete])
+
+
 @pytest.mark.parametrize("issue", ["partial_move", "unexpected_order", "loss", "duration", "kind"])
 def test_moved_loss_rejects_misaligned_rows_and_manual_edits(moved_loss, issue):
     client, api = moved_loss

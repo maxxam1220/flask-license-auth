@@ -1,4 +1,5 @@
 """Maintain individual production records in the designated Google Sheets tab."""
+from collections import Counter
 from datetime import date, datetime
 from decimal import Decimal
 import hashlib
@@ -146,7 +147,8 @@ def _changes(sheet_id, before, after, cells, old_count, old_width, formats_by_co
             if not style:
                 continue
             changed_quantity = 5 <= col <= 7 and new[col] is not None and new[col] != old[col]
-            check_unit = col >= 9 and (col >= old_width or row >= old_count or old[col] != new[col])
+            check_unit = style[0] in ("PERCENT", "TIME") and (
+                col >= old_width or row >= old_count or old[col] != new[col])
             if row < old_count and not changed_quantity and not check_unit:
                 continue
             if 5 <= col <= 7 and new[col] is not None and not new[col].is_integer():
@@ -156,7 +158,11 @@ def _changes(sheet_id, before, after, cells, old_count, old_width, formats_by_co
                    or existing.get("effectiveFormat", {}).get("numberFormat") or {})
             update_precision = (changed_quantity and fmt.get("type") == "NUMBER"
                                 and fmt.get("pattern") in QUANTITY_PATTERNS and fmt["pattern"] != style[1])
-            if not fmt or update_precision or (check_unit and (fmt.get("type"), fmt.get("pattern")) != style):
+            # A generic numeric style would display 5% as 0.05. Keep custom
+            # percentage precision, but always use elapsed time for durations.
+            update_unit = check_unit and (fmt.get("type") != style[0] or
+                                          (style[0] == "TIME" and fmt.get("pattern") != style[1]))
+            if not fmt or update_precision or update_unit:
                 formats.setdefault((col, style), []).append(row + 1)
 
     updates = []
@@ -267,6 +273,8 @@ class ProductionSheetClient:
             if (len(before) < old_count or prior_stamp != marker["metadataValue"]
                     or any(any(v is not None for v in row) for row in before[old_count:])):
                 raise SheetSyncError("Manual changes found in the report range.")
+            if prior_stamp == new_stamp:
+                return False
         else:
             filled = [row for row in before if any(value is not None for value in row)]
             if filled and (before[:len(filled)] != filled or _checkpoint(filled) != new_stamp):
@@ -282,8 +290,16 @@ class ProductionSheetClient:
             for row in reversed(desired):
                 by_prefix.setdefault(row[:old_width], []).append(row)
             after = [by_prefix[row[:old_width]].pop() for row in owned]
-        elif _checkpoint(before[:old_count]) == new_stamp:
+        elif not marker and old_count:
             after = before[:old_count]
+        elif marker and old_width == CELL_COUNT and len(desired) >= old_count >= 2:
+            # Appending a run or finishing the last one must not reorder
+            # untouched rows beneath user notes. Only retain a prefix that
+            # matches in full, including repeated rows. Never infer run IDs.
+            prefix = old_count if len(desired) > old_count else old_count - 1
+            if (owned[:prefix] != desired[:prefix]
+                    and Counter(owned[:prefix]) == Counter(desired[:prefix])):
+                after = owned[:prefix] + desired[prefix:]
         requests = []
         if old_width < CELL_COUNT:
             if actual_width < CELL_COUNT:

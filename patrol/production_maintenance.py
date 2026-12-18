@@ -7,9 +7,11 @@ from flask import abort, current_app, flash, g, redirect, render_template, reque
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm.exc import StaleDataError
+from werkzeug.exceptions import BadRequest
 
 from models import AuditLog, TAIPEI, db, utcnow
 from production_models import ProductionJob, ProductionRun
+from production_reports import _positive_id, _report_selection
 from production_sheet_sync import notify_sheet_sync
 from production_versions import bump_employee_revision, run_revision
 
@@ -19,13 +21,24 @@ def local_datetime(value):
 
 
 def report_url(run):
+    # Revalidate the history filters against the current user, including after
+    # a change of item. Never redirect to a supplied URL or replay a deletion.
+    if all(key in request.args for key in ("date_from", "date_to", "through_id")):
+        try:
+            filters, _, _ = _report_selection(show_choices=False)
+            page = _positive_id(request.args.get("page", "1"))
+            return url_for(".history", **filters, page=page, _anchor="report-results")
+        except BadRequest:
+            # A worker may no longer have a single record under the old item.
+            pass
     day = local_datetime(run.started_at).date().isoformat()
     return url_for(".history", date_from=day, date_to=day)
 
 
 def submitted_time(field, label, original):
     raw = request.form.get(field, "")
-    if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(?::[0-9]{2})?", raw):
+    if (len(request.form.getlist(field)) != 1
+            or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(?::[0-9]{2})?", raw)):
         raise ValueError(f"請輸入有效的{label}。")
     try:
         local = datetime.fromisoformat(raw).replace(tzinfo=TAIPEI)
@@ -93,7 +106,7 @@ def editable_values(run):
 def maintained_run(run_id, *, admin_delete=False):
     if request.method == "POST":
         run = current_app.extensions["production_lock_run"](run_id, admin_delete=admin_delete)
-        if request.form.get("revision") != run_revision(run):
+        if request.form.getlist("revision") != [run_revision(run)]:
             abort(409, description="這筆報工已更新，請從報工查詢重新開啟。")
         return run
     if admin_delete and g.user.role != "admin":

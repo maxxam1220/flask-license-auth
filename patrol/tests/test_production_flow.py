@@ -207,6 +207,38 @@ def test_invalid_input_keeps_run_and_form_values(application):
     assert run.ended_at is None
 
 
+def test_stale_start_cannot_record_a_different_item_or_a_new_name(application):
+    users, (path, other) = add_staff_and_jobs()
+    worker = signed_client(application, users[0])
+    fields = start_form(worker, path)
+    # Both items have the same type and no previous run.
+    worker.post(other, data=fields)
+    assert db.session.scalar(db.select(ProductionRun.id)) is None
+    item = db.session.scalar(db.select(ProductionJob).filter_by(token=path.rsplit("/", 1)[1]))
+    item.name = '藍莓 "A" (Việt quất) & C'
+    db.session.commit()
+    worker.post(path, data=fields)
+    assert db.session.scalar(db.select(ProductionRun.id)) is None
+    assert worker.post(path, data=start_form(worker, path)).status_code == 303
+    assert db.session.scalars(db.select(ProductionRun.job_id)).one() == item.id
+
+
+def test_duplicate_amounts_cannot_silently_select_one_value(application):
+    users, (path, _) = add_staff_and_jobs()
+    client = signed_client(application, users[0])
+    fields = start_form(client, path)
+    for key in ("planned_quantity", "workers"):
+        assert client.post(path, data={**fields, key: ["1", "9"]}).status_code == 422
+    assert db.session.scalar(db.select(ProductionRun.id)) is None
+    client.post(path, data=fields)
+    run = db.session.scalars(db.select(ProductionRun)).one()
+    fields = finish_form(client, path, run.id)
+    for key in ("actual_quantity", "defect_quantity"):
+        assert client.post(path, data={**fields, key: ["1", "9"]}).status_code == 422
+    db.session.refresh(run)
+    assert run.ended_at is None
+
+
 def test_edits_and_soft_deletion_invalidate_open_forms_and_allow_a_new_start(application):
     users, (path, other) = add_staff_and_jobs()
     client = signed_client(application, users[0])

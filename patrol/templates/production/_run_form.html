@@ -1,6 +1,7 @@
 {% from '_ui.html' import csrf %}
 {% from 'production/_bilingual.html' import bi, kind_tag %}
-<section class="panel">
+<section class="panel production-run-panel">
+  <div class="production-run-summary">
   {% if run %}
     {% if run.started_at < midnight %}
       <h2 class="flash flash-warning">{{ bi('上次報工尚未下工', 'Bạn chưa ghi nhận giờ kết thúc của lần báo công trước') }}</h2>
@@ -24,9 +25,10 @@
     <h2>{{ bi('填寫上工資料', 'Nhập thông tin bắt đầu') }}</h2>
     {{ kind_tag(item) }}
   {% endif %}
-  {% if error %}<p class="flash flash-error" role="alert">{{ t(error) }}</p>{% endif %}
+  </div>
   <form method="post" action="{{ url_for('.job', token=item.token) }}" class="production-entry-form">
     {{ csrf() }}
+    {% if error %}<p class="flash flash-error" role="alert">{{ t(error) }}</p>{% endif %}
     <input type="hidden" name="expected_run" value="{{ expected_id }}">
     {% if run %}
       <input type="hidden" name="action" value="finish">
@@ -41,7 +43,8 @@
       <label for="actual-quantity">{{ bi('實際投入量', 'Số lượng đầu vào thực tế') }}</label>
       <input id="actual-quantity" type="number" inputmode="decimal" name="actual_quantity" min="0" step="0.001" max="999999999999.999" value="{{ request.form.get('actual_quantity', run.planned_quantity|production_quantity) }}" required>
       <label for="defect-quantity">{{ bi('不良數量', 'Số lượng lỗi') }}</label>
-      <input id="defect-quantity" type="number" inputmode="decimal" name="defect_quantity" min="0" step="0.001" max="999999999999.999" value="{{ request.form.get('defect_quantity', '0') }}" required>
+      <input id="defect-quantity" type="number" inputmode="decimal" name="defect_quantity" min="0" step="0.001" max="999999999999.999" value="{{ request.form.get('defect_quantity', '0') }}" aria-describedby="defect-error" required>
+      <small id="defect-error" class="alert-error" role="alert" hidden>{{ t('不良數量不可超過實際投入量。') }}</small>
       {% if run.kind == 'semi' %}
         {% with selected_kind='semi' %}{% include 'production/_loss_rate.html' %}{% endwith %}
       {% endif %}

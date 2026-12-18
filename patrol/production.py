@@ -2,6 +2,7 @@
 from datetime import datetime, time, timezone
 from decimal import Decimal
 import re
+from urllib.parse import quote
 
 from flask import Blueprint, current_app, flash, g, redirect, render_template, request, url_for
 from sqlalchemy import func, literal, or_, select, update
@@ -78,7 +79,8 @@ def home():
 
 def read_quantity(field, label, *, positive=False):
     raw = request.form.get(field, "").strip()
-    if len(raw) > 32 or not re.fullmatch(r"(?:[0-9]+(?:\.[0-9]{0,3})?|\.[0-9]{1,3})", raw):
+    if (len(request.form.getlist(field)) != 1 or len(raw) > 32
+            or not re.fullmatch(r"(?:[0-9]+(?:\.[0-9]{0,3})?|\.[0-9]{1,3})", raw)):
         raise ValueError(f"{label}請填寫數字，最多可填到小數點後三位。"
                          f"({QUANTITY_LABELS_VI[field]} phải là số có tối đa 3 chữ số thập phân.)")
     quantity = Decimal(raw)
@@ -101,14 +103,19 @@ def read_loss_rate(kind):
     return Decimal(fields[0])
 
 
-def start_revision(employee_id, midnight, kind="finished"):
-    revision = f"v2/{midnight.isoformat()}/{employee_revision(employee_id)}"
-    return revision if kind == "finished" else f"{revision}/{kind}"
+def start_revision(employee_id, midnight, item=None):
+    # Two first-time scans can both have expected_run=0. Identify the actual
+    # selection the worker saw, even if its shared name changes in another tab.
+    revision = f"v3/{midnight.date()}/{employee_id}/{employee_revision(employee_id)}"
+    if item is None:
+        return revision
+    return f"{revision}/{item.id}/{item.kind}/{quote(item.name, safe='')}"
 
 
 def read_workers():
     raw_workers = request.form.get("workers", "").strip()
-    if not re.fullmatch(r"[0-9]{1,10}", raw_workers) or not 1 <= int(raw_workers) <= 2147483647:
+    if (len(request.form.getlist("workers")) != 1 or not re.fullmatch(r"[0-9]{1,10}", raw_workers)
+            or not 1 <= int(raw_workers) <= 2147483647):
         raise ValueError("投入人數請填寫大於零的整數。")
     return int(raw_workers)
 
@@ -129,7 +136,8 @@ def start_run(job, employee_id, latest_id, instant, midnight):
     # Snapshot the item's kind in the same statement, rejecting a concurrent reclassification.
     source = select(ProductionJob.id, literal(employee_id), literal(planned, ProductionRun.planned_quantity.type),
                     literal(workers), literal(instant), ProductionJob.kind).where(
-        ProductionJob.id == job.id, ProductionJob.kind == job.kind, previous == latest_id, ~unfinished)
+        ProductionJob.id == job.id, ProductionJob.kind == job.kind, ProductionJob.name == job.name,
+        previous == latest_id, ~unfinished)
     inserted_id = db.session.scalar(db.insert(ProductionRun).from_select(
         ["job_id", "user_id", "planned_quantity", "workers", "started_at", "kind"], source
     ).returning(ProductionRun.id))
@@ -192,19 +200,19 @@ def job(token):
     current = next((row for row in pending if row.job_id == item.id), None)
     expected_id = current.id if current else db.session.scalar(select(func.coalesce(func.max(ProductionRun.id), 0)).where(
         ProductionRun.user_id == employee.id, ProductionRun.job_id == item.id, ProductionRun.deleted_at.is_(None)))
-    revision = None if current else start_revision(employee.id, midnight, item.kind)
+    revision = None if current else start_revision(employee.id, midnight, item)
     error = None
     if request.method == "POST":
         action = request.form.get("action")
         changed = False
         try:
-            if request.form.get("expected_run") == str(expected_id):
+            if request.form.getlist("action") == [action] and request.form.getlist("expected_run") == [str(expected_id)]:
                 if action == "start" and current is None:
-                    if request.form.get("start_revision") != revision:
+                    if request.form.getlist("start_revision") != [revision]:
                         flash("報工狀態已更新，請重新掃描品項 QR Code 上工。", "warning")
                         return redirect(url_for(".home"), code=303)
                     changed = start_run(item, employee.id, expected_id, instant, midnight)
-                elif action == "finish" and current and request.form.get("finish_revision") == run_revision(current):
+                elif action == "finish" and current and request.form.getlist("finish_revision") == [run_revision(current)]:
                     changed = finish_run(current, instant, overdue is not None)
         except ValueError as exc:
             error = str(exc)

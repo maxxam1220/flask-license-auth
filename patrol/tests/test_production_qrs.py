@@ -13,6 +13,7 @@ from sqlalchemy import select
 from models import db
 from production_models import ProductionJob, ProductionRun
 from test_app import actors_only, application, login
+from test_production_flow import start_form
 
 
 @pytest.mark.parametrize("path", ["/production/qrs", "/production/qrs/print", "/production/qrs/3/print"])
@@ -111,3 +112,16 @@ def test_scanner_assets_camera_access_and_fallback(application, actors_only):
         assert 'camera=(self)' in page.headers["Permissions-Policy"]
     assert client.get("/static/production-scan.js").status_code == 200
     assert client.get("/static/vendor/jsqr-1.4.0.js").status_code == 200
+
+
+def test_scanner_knows_the_server_restored_an_unsaved_form(application, actors_only):
+    client = application.test_client()
+    login(client)
+    job = ProductionJob(name="切片", created_by_id=actors_only["inspector"].id)
+    db.session.add(job)
+    db.session.commit()
+    path = "/production/j/" + job.token
+    assert 'data-draft="1"' not in client.get(path).text
+    rejected = client.post(path, data=start_form(client, path, workers="0", planned_quantity="23"))
+    assert rejected.status_code == 422
+    assert 'data-draft="1"' in rejected.text and 'value="23"' in rejected.text

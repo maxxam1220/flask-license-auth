@@ -1,5 +1,6 @@
 """Production reporting uses the Taiwan date on which each run started."""
 from datetime import date, datetime, time, timedelta, timezone
+from decimal import Decimal, ROUND_HALF_UP
 from tempfile import SpooledTemporaryFile
 
 from flask import abort, g, render_template, request, send_file
@@ -80,6 +81,21 @@ def _report_selection(*, show_choices=True):
     return filters, conditions, jobs
 
 
+def _report_page(query, *, total=None):
+    number = _positive_id(request.args.get("page", "1"))
+    bounded = "through_id" in request.args
+    page = db.paginate(query, page=number, per_page=50, count=total is None, error_out=not bounded)
+    if total is not None:
+        page.total = total
+    # A correction or deletion can empty the last page since a pager link
+    # was generated. Keep the same filter and ID cutoff on the way back.
+    if bounded and number > 1 and not page.items:
+        last = db.paginate(query, page=max(1, page.pages), per_page=50, count=False, error_out=False)
+        last.total = page.total
+        return last
+    return page
+
+
 def _analytics_query(conditions):
     return (select(ProductionRun).options(joinedload(ProductionRun.job)).where(*conditions)
             .order_by(ProductionRun.started_at, ProductionRun.id))
@@ -103,6 +119,13 @@ def work_duration(run):
 
 def defect_rate(run):
     return run.defect_quantity / run.actual_quantity if run.actual_quantity else None
+
+
+def _percent_label(ratio):
+    """Round ties like the spreadsheet's 0.00% display without rounding the exported value."""
+    if ratio is None:
+        return "—"
+    return f"{ratio.quantize(Decimal('0.0001'), rounding=ROUND_HALF_UP):.2%}"
 
 
 def loss_ratio(run):
@@ -210,15 +233,17 @@ def register_reports(bp):
     @bp.get("/history")
     def history():
         filters, conditions, jobs = _report_selection()
+        return_filters = filters.copy()
         if "run_id" in request.args:
             filters["run_id"] = _positive_id(request.args["run_id"])
             conditions.append(ProductionRun.id == filters["run_id"])
         query = select(ProductionRun).where(*conditions).options(
             joinedload(ProductionRun.job), joinedload(ProductionRun.user)
         ).order_by(ProductionRun.started_at.desc(), ProductionRun.id.desc())
-        page = db.paginate(query, page=_positive_id(request.args.get("page", "1")), per_page=50)
+        page = _report_page(query)
         return render_template("production/history.html", title="報工查詢", jobs=jobs,
                                filters=filters, page=page, manager=can_manage_reports(g.user),
+                               return_filters=dict(return_filters, page=page.page), percent_label=_percent_label,
                                kind_options=KIND_OPTIONS, loss_ratio=loss_ratio)
 
     @bp.get("/analytics")
@@ -234,9 +259,8 @@ def register_reports(bp):
                 return _analytics_download(filters, jobs, rows)
         runs, finished = db.session.execute(select(func.count(ProductionRun.id), func.count(ProductionRun.ended_at))
                                             .where(*conditions)).one()
-        page = db.paginate(query, page=_positive_id(request.args.get("page", "1")), per_page=50, count=False)
-        page.total = runs
+        page = _report_page(query, total=runs)
         return render_template("production/analytics.html", title="管理分析報表", jobs=jobs,
                                filters=filters, report=page.items, page=page, through_id=filters["through_id"],
                                runs=runs, finished=finished, work_duration=work_duration, defect_rate=defect_rate,
-                               kind_options=KIND_OPTIONS, loss_ratio=loss_ratio)
+                               kind_options=KIND_OPTIONS, loss_ratio=loss_ratio, percent_label=_percent_label)

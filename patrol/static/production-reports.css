@@ -20,7 +20,7 @@
 .production-history-table .badge .production-vi { display: block; margin-inline-start: 0; }
 .production-main .section-heading { flex-wrap: wrap; }
 .production-record-actions a { color: #17615b; font-weight: 650; text-decoration: underline; text-underline-offset: .2em; }
-.production-record-actions a[href$="/delete"] { color: #a02d29; }
+.production-record-actions .production-delete { color: #a02d29; }
 @media (min-width: 1161px) {
   .production-report-table { margin-inline: 0; }
   .production-report-table :is(th, td) { font-size: .84rem; padding-inline: .4rem; }
