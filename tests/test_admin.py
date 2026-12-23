@@ -204,6 +204,13 @@ class AdminTests(unittest.TestCase):
         self.assertEqual(self.get(q="AA:00", status="expired").status_code, 200)
         self.assertEqual(self.rows(), {})
 
+    def test_search_discloses_matching_mac_beyond_the_first_two(self):
+        self.assertIn('<details class="more-devices">', self.get().get_data(as_text=True))
+        html = self.get(q="aa:00:00:00:00:03").get_data(as_text=True)
+        self.assertIn('<details class="more-devices" open>', html)
+        self.assertIn('<code class="match">AA:00:00:00:00:03</code>', html)
+        self.assertNotIn('<code class="match">AA:00:00:00:00:01</code>', html)
+
     def test_bad_query_values_fail_without_database(self):
         for query in ({"q": "x" * 257}, {"status": "disabled"}, {"limit": "24"},
                       {"limit": "26"}, {"limit": "101"}, {"limit": "ten"},
@@ -255,7 +262,11 @@ class AdminTests(unittest.TestCase):
                 response = self.client.get(path)
                 self.assertEqual(response.status_code, 200)
                 parser = NavigationParser()
-                parser.feed(response.get_data(as_text=True))
+                html = response.get_data(as_text=True)
+                self.assertIn('/static/backend.css', html)
+                self.assertIn('/static/list-filters.js', html)
+                parser.feed(html)
+                self.assertTrue(any(link.get("href") == "/account/password" for link in parser.links))
                 self.assertTrue(any(link.get("href") == "/admin" for link in parser.links))
                 self.assertTrue(any(link.get("href") == "/audit" for link in parser.links))
                 current = [link["href"] for link in parser.links if link.get("aria-current") == "page"]

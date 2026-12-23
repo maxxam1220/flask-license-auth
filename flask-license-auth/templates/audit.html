@@ -1,17 +1,7 @@
-{% import '_backend_nav.html' as backend %}
-{% macro icon(name) -%}
-  <svg class="icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-    {%- if name == 'download' %}<path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/>
-    {%- elif name == 'search' %}<circle cx="10" cy="10" r="6.8"/><path d="m15 15 6 6"/>
-    {%- elif name == 'clock' %}<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>
-    {%- elif name == 'filter' %}<path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/>
-    {%- elif name == 'previous' %}<path d="m15 6-6 6 6 6"/>
-    {%- elif name == 'next' %}<path d="m9 6 6 6-6 6"/>
-    {%- elif name == 'down' %}<path d="M12 4v16m-6-6 6 6 6-6"/>
-    {%- elif name == 'device' %}<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M9 21h6m-3-4v4"/>
-    {%- endif %}
-  </svg>
-{%- endmacro %}
+{% extends '_backend_page.html' %}
+{% set active_page = 'audit' %}
+{% set page_title = '登入紀錄' %}
+
 {% macro cleanup_fields() %}
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   {% for key in ['username', 'action', 'from', 'to', 'limit'] %}<input type="hidden" name="{{ key }}" value="{{ filters[key] }}">{% endfor %}
@@ -32,7 +22,7 @@
         <button class="btn" type="submit">預覽清除範圍</button>
       </form>
       {% if prune_preview %}
-      <div class="preview" role="region" aria-labelledby="prune-heading">
+      <div class="preview notice error" role="region" aria-labelledby="prune-heading">
         <h2 id="prune-heading">將清除 {{ "{:,}".format(prune_preview.count) }} 筆舊紀錄</h2>
         <p>保留最近 {{ prune_preview.days }} 天，清除所有帳號早於 <strong>{{ prune_preview.cutoff_display }}（台北時間）</strong> 的紀錄。</p>
         <p>確認時會沿用此截止時間。如需更改天數，或預覽已超過 10 分鐘，請重新預覽。</p>
@@ -50,181 +40,140 @@
     </div>
   </details>
 {% endmacro %}
-<!doctype html>
-<html lang="zh-Hant">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="dark">
-  <title>登入紀錄 ｜ INVIMB 授權後台</title>
-  <link rel="icon" href="{{ url_for('static', filename='favicon.ico') }}?v=2" type="image/x-icon">
-  <link rel="stylesheet" href="{{ url_for('static', filename='audit.css') }}">
-  <script type="module" src="{{ url_for('static', filename='audit.js') }}"></script>
-</head>
-<body>
-  <header class="masthead">
-    <div class="shell">
-      <div class="brand">
-        <svg aria-hidden="true" width="27" height="27" fill="currentColor" viewBox="0 0 28 28">
-          <path d="M7 2h21l-2 5H5zm5 7h7l-4 10H8zm-10 12h21l-2 5H0z"/>
-        </svg>
-        INVIMB <span>授權後台</span>
-      </div>
-      {{ backend.navigation('audit') }}
-    </div>
-  </header>
-  <main class="shell">
-    {% set filtered = filters.username or filters.action or filters['from'] or filters['to'] %}
-    <div class="heading">
-      <h1>登入紀錄</h1>
-      <span id="timezone" class="zone">{{ icon('clock') }} 台北時間 <span>UTC+8</span></span>
-      <div class="actions">
-        <button type="button" hidden class="btn filter-toggle" aria-expanded="true" aria-controls="filters">{{ icon('filter') }}篩選{% if filtered %}中{% endif %}</button>
-        {% if not error %}
-        <span class="export-info" id="export-help">依查詢條件匯出，最多 {{ "{:,}".format(export_limit) }} 筆</span>
-        <a class="btn export" href="{{ export_url }}" aria-describedby="export-help" title="匯出篩選結果，單次最多 {{ "{:,}".format(export_limit) }} 筆">{{ icon('download') }}匯出 XLSX</a>
-        {% endif %}
-      </div>
-    </div>
-    {% if error %}<div class="notice error" role="alert">{{ error }}</div>{% endif %}
-    {% if message %}<div class="notice" role="status">{{ message }}</div>{% endif %}
-    {% if prune_preview and not error %}{{ cleanup() }}{% endif %}
 
-    <form action="/audit" method="get" class="filters" id="filters" aria-label="篩選紀錄">
-      <div class="field">
-        <label for="username">使用者帳號</label>
-        <input id="username" name="username" type="text" value="{{ filters.username }}" placeholder="輸入完整帳號" autocomplete="off" autocapitalize="none" spellcheck="false">
-      </div>
-      <div class="field">
-        <label for="action">登入事件</label>
-        <select id="action" name="action">
-          <option value="" {% if not filters.action %}selected{% endif %}>全部事件</option>
-          {% for value, label in action_labels.items() %}
-          <option value="{{ value }}" {% if filters.action == value %}selected{% endif %}>{{ label }}</option>
-          {% endfor %}
-          {% if filters.action and filters.action not in action_labels %}
-          <option value="{{ filters.action }}" selected>其他事件：{{ filters.action }}</option>
-          {% endif %}
-        </select>
-      </div>
-      <div class="field date-field">
-        <label for="from">開始時間</label>
-        <input id="from" name="from" type="datetime-local" value="{{ filters['from'] }}" step="60" aria-describedby="timezone">
-        <span class="date-placeholder" aria-hidden="true">不限開始時間</span>
-      </div>
-      <div class="field date-field">
-        <label for="to">結束時間 <span>含所選分鐘</span></label>
-        <input id="to" name="to" aria-describedby="timezone" type="datetime-local" value="{{ filters['to'] }}" step="60">
-        <span class="date-placeholder" aria-hidden="true">不限結束時間</span>
-      </div>
-      <div class="field limit">
-        <label for="limit">每頁筆數</label>
-        <select id="limit" name="limit">
-          {% for size in [25, 50, 100, 250, 500] %}
-          <option value="{{ size }}" {% if filters.limit == size %}selected{% endif %}>{{ size }} 筆</option>
-          {% endfor %}
-          {% if filters.limit not in [25, 50, 100, 250, 500] %}
-          <option value="{{ filters.limit }}" selected>{{ filters.limit }} 筆</option>
-          {% endif %}
-        </select>
-      </div>
-      <div class="actions">
-        <button class="btn primary" type="submit">{{ icon('search') }}查詢</button>
-        <a class="reset" href="{{ reset_url }}" aria-label="重設並清除篩選">重設</a>
-      </div>
-    </form>
-
-    {% if filtered and not error %}
-    <div class="applied">
-      <span>
-        {% if filters.username %}帳號 {{ filters.username }}{% endif %}
-        {% if filters.action %}{{ action_labels.get(filters.action, filters.action) }}{% endif %}
-        {% if filters['from'] %}<span>從 {{ filters['from']|replace('T', ' ') }}</span>{% endif %}
-        {% if filters['to'] %}<span>至 {{ filters['to']|replace('T', ' ') }}</span>{% endif %}
-      </span>
-      <a href="{{ reset_url }}">重設</a>
-    </div>
-    {% endif %}
-
+{% block content %}
+{% set filtered = filters.username or filters.action or filters['from'] or filters['to'] %}
+<div class="heading">
+  <h1>{{ page_title }}</h1>
+  <span id="timezone" class="zone">{{ icon('clock') }} 台北時間 <span>UTC+8</span></span>
+  <div class="actions">
+    {{ filter_toggle(filtered) }}
     {% if not error %}
-    {% if summary.total > export_limit %}
-    <p class="export-warning">符合條件的紀錄超過 {{ "{:,}".format(export_limit) }} 筆，請先縮小查詢範圍再匯出。</p>
+    <span class="export-info" id="export-help">依查詢條件匯出，最多 {{ "{:,}".format(export_limit) }} 筆</span>
+    <a class="btn export" href="{{ export_url }}" aria-describedby="export-help" title="匯出篩選結果，單次最多 {{ "{:,}".format(export_limit) }} 筆">{{ icon('download') }}匯出 XLSX</a>
     {% endif %}
-    <section class="results" aria-label="查詢結果">
-      <div class="toolbar">
-        <div class="stats" role="group" aria-label="目前篩選結果統計">
-          <h2>共 <strong>{{ "{:,}".format(summary.total) }}</strong> 筆</h2>
-          <span class="stat success">登入成功 <b>{{ "{:,}".format(summary.success) }}</b></span>
-          <span class="stat failure">登入失敗 <b>{{ "{:,}".format(summary.failed) }}</b></span>
-          {% set other = summary.total - summary.success - summary.failed %}
-          {% if other > 0 %}<span class="stat">其他 <b>{{ "{:,}".format(other) }}</b></span>{% endif %}
-        </div>
-        {% if total_pages > 1 %}
-        <nav aria-label="快速翻頁" class="pager">
-          {% if prev_url %}<a href="{{ prev_url }}" aria-label="上一頁">{{ icon('previous') }}</a>{% else %}<span aria-disabled="true">{{ icon('previous') }}</span>{% endif %}
-          <span class="page-index"><span class="sr-only">第</span>{{ page }} <span>/</span> {{ total_pages }}<span class="sr-only"> 頁</span></span>
-          {% if next_url %}<a href="{{ next_url }}" aria-label="下一頁">{{ icon('next') }}</a>{% else %}<span aria-disabled="true">{{ icon('next') }}</span>{% endif %}
-        </nav>
-        {% endif %}
-      </div>
-      {% if rows %}
-      <table>
-        <caption class="sr-only">登入紀錄明細，依台北時間由新到舊排列</caption>
-        <colgroup>
-          <col class="col-time"><col class="col-user"><col class="col-event"><col class="col-device">
-          <col class="col-ip"><col class="col-ip"><col class="col-client"><col>
-        </colgroup>
-        <thead>
-          <tr>
-            <th scope="col" aria-sort="descending">登入時間{{ icon('down') }}</th>
-            <th scope="col">使用者帳號</th><th scope="col">登入事件</th><th scope="col">裝置名稱</th>
-            <th scope="col">內網 IP</th><th scope="col">外網 IP</th><th scope="col">版本 / 系統</th><th scope="col">備註</th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for row in rows %}
-          {% set failed = row.action in ('login_fail', 'password_change_fail') %}
-          <tr{% if failed %} class="failed"{% endif %}>
-            <td class="when">
-              {% if row.event_time %}<time datetime="{{ row.event_time|replace(' ', 'T') }}+08:00"><span>{{ row.event_time[:10] }}</span> {{ row.event_time[11:] }}</time>{% else %}—{% endif %}
-            </td>
-            <td class="user">{{ row.username or '—' }}</td>
-            <td class="event">
-              <span class="status{% if row.action == 'login_success' %} success{% elif failed %} failure{% endif %}">{{ action_labels.get(row.action, '其他事件') }}</span>
-              {% if row.action not in ['login_success', 'login_fail'] %}<span class="event-code">{{ row.action or '未提供事件名稱' }}</span>{% endif %}
-            </td>
-            <td class="device">{{ icon('device') }}{{ row.machine_name or '—' }}</td>
-            <td class="ip local"><span>內網</span>{{ row.local_ip or '—' }}</td>
-            <td class="ip public"><span>外網</span>{{ row.public_ip or '—' }}</td>
-            <td class="client">{% if row.app_version or row.client_os %}{{ row.app_version or '—' }} <span>{{ row.client_os or '—' }}</span>{% else %}—{% endif %}</td>
-            <td class="note{% if not row.note %} blank{% endif %}">
-              {% if row.note and row.note|length > 80 %}
-              <details><summary>完整備註（{{ row.note|length }} 字）</summary><div>{{ row.note }}</div></details>
-              {% else %}<div>{{ row.note or '—' }}</div>{% endif %}
-            </td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-      <nav class="pagination" aria-label="查詢結果分頁">
-        <span>顯示第 {{ "{:,}".format(start_row) }}–{{ "{:,}".format(end_row) }} 筆，共 {{ "{:,}".format(summary.total) }} 筆</span>
-        <div class="actions">
-          {% for label, href in [('第一頁', first_url if prev_url else none), ('上一頁', prev_url), ('下一頁', next_url), ('最後頁', last_url if next_url else none)] %}
-          {% if loop.index == 3 %}<span class="page-index">{{ page }} / {{ total_pages }}</span>{% endif %}
-          {% if href %}<a href="{{ href }}">{{ label }}</a>{% else %}<span aria-disabled="true">{{ label }}</span>{% endif %}
-          {% endfor %}
-        </div>
-      </nav>
-      {% else %}
-      <div class="empty">
-        {{ icon('search') }}
-        <h2>沒有符合條件的登入紀錄</h2>
-        {% if filtered %}<p>請確認完整帳號，或放寬事件與時間範圍。</p><a href="{{ reset_url }}">查看全部紀錄</a>{% endif %}
-      </div>
+  </div>
+</div>
+{% if error %}<div class="notice error" role="alert">{{ error }}</div>{% endif %}
+{% if message %}<div class="notice" role="status">{{ message }}</div>{% endif %}
+{% if prune_preview and not error %}{{ cleanup() }}{% endif %}
+
+<form action="/audit" method="get" class="filters" id="filters" aria-label="篩選紀錄">
+  <div class="field">
+    <label for="username">使用者帳號</label>
+    <input id="username" name="username" type="text" value="{{ filters.username }}" placeholder="輸入完整帳號" autocomplete="off" autocapitalize="none" spellcheck="false">
+  </div>
+  <div class="field">
+    <label for="action">登入事件</label>
+    <select id="action" name="action">
+      <option value="" {% if not filters.action %}selected{% endif %}>全部事件</option>
+      {% for value, label in action_labels.items() %}
+      <option value="{{ value }}" {% if filters.action == value %}selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+      {% if filters.action and filters.action not in action_labels %}
+      <option value="{{ filters.action }}" selected>其他事件：{{ filters.action }}</option>
       {% endif %}
-    </section>
-    {% endif %}
-    {% if not prune_preview and not error %}{{ cleanup() }}{% endif %}
-  </main>
-</body>
-</html>
+    </select>
+  </div>
+  <div class="field date-field">
+    <label for="from">開始時間</label>
+    <input id="from" name="from" type="datetime-local" value="{{ filters['from'] }}" step="60" aria-describedby="timezone">
+    <span class="date-placeholder" aria-hidden="true">不限開始時間</span>
+  </div>
+  <div class="field date-field">
+    <label for="to">結束時間 <span>含所選分鐘</span></label>
+    <input id="to" name="to" aria-describedby="timezone" type="datetime-local" value="{{ filters['to'] }}" step="60">
+    <span class="date-placeholder" aria-hidden="true">不限結束時間</span>
+  </div>
+  <div class="field limit">
+    <label for="limit">每頁筆數</label>
+    <select id="limit" name="limit">
+      {% for size in [25, 50, 100, 250, 500] %}
+      <option value="{{ size }}" {% if filters.limit == size %}selected{% endif %}>{{ size }} 筆</option>
+      {% endfor %}
+      {% if filters.limit not in [25, 50, 100, 250, 500] %}
+      <option value="{{ filters.limit }}" selected>{{ filters.limit }} 筆</option>
+      {% endif %}
+    </select>
+  </div>
+  {{ search_actions() }}
+</form>
+
+{% if filtered and not error %}
+<div class="applied">
+  <span>
+    {% if filters.username %}帳號 {{ filters.username }}{% endif %}
+    {% if filters.action %}{{ action_labels.get(filters.action, filters.action) }}{% endif %}
+    {% if filters['from'] %}<span>從 {{ filters['from']|replace('T', ' ') }}</span>{% endif %}
+    {% if filters['to'] %}<span>至 {{ filters['to']|replace('T', ' ') }}</span>{% endif %}
+  </span>
+  <a href="{{ reset_url }}">重設</a>
+</div>
+{% endif %}
+
+{% if not error %}
+{% if summary.total > export_limit %}
+<p class="export-warning">符合條件的紀錄超過 {{ "{:,}".format(export_limit) }} 筆，請先縮小查詢範圍再匯出。</p>
+{% endif %}
+<section class="results" aria-label="查詢結果">
+  <div class="toolbar">
+    <div class="stats" role="group" aria-label="目前篩選結果統計">
+      <h2>共 <strong>{{ "{:,}".format(summary.total) }}</strong> 筆</h2>
+      <span class="stat success">登入成功 <b>{{ "{:,}".format(summary.success) }}</b></span>
+      <span class="stat failure">登入失敗 <b>{{ "{:,}".format(summary.failed) }}</b></span>
+      {% set other = summary.total - summary.success - summary.failed %}
+      {% if other > 0 %}<span class="stat">其他 <b>{{ "{:,}".format(other) }}</b></span>{% endif %}
+    </div>
+    {{ quick_pager() }}
+  </div>
+  {% if rows %}
+  <table>
+    <caption class="sr-only">登入紀錄明細，依台北時間由新到舊排列</caption>
+    <colgroup>
+      <col class="col-time"><col class="col-user"><col class="col-event"><col class="col-device">
+      <col class="col-ip"><col class="col-ip"><col class="col-client"><col>
+    </colgroup>
+    <thead>
+      <tr>
+        <th scope="col" aria-sort="descending">登入時間{{ icon('down') }}</th>
+        <th scope="col">使用者帳號</th><th scope="col">登入事件</th><th scope="col">裝置名稱</th>
+        <th scope="col">內網 IP</th><th scope="col">外網 IP</th><th scope="col">版本 / 系統</th><th scope="col">備註</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in rows %}
+      {% set failed = row.action in ('login_fail', 'password_change_fail') %}
+      <tr{% if failed %} class="failed"{% endif %}>
+        <td class="when">
+          {% if row.event_time %}<time datetime="{{ row.event_time|replace(' ', 'T') }}+08:00"><span>{{ row.event_time[:10] }}</span> {{ row.event_time[11:] }}</time>{% else %}—{% endif %}
+        </td>
+        <td class="user">{{ row.username or '—' }}</td>
+        <td class="event">
+          <span class="status{% if row.action == 'login_success' %} success{% elif failed %} failure{% endif %}">{{ action_labels.get(row.action, '其他事件') }}</span>
+          {% if row.action not in ['login_success', 'login_fail'] %}<span class="event-code">{{ row.action or '未提供事件名稱' }}</span>{% endif %}
+        </td>
+        <td class="device">{{ icon('device') }}{{ row.machine_name or '—' }}</td>
+        <td class="ip local"><span>內網</span>{{ row.local_ip or '—' }}</td>
+        <td class="ip public"><span>外網</span>{{ row.public_ip or '—' }}</td>
+        <td class="client">{% if row.app_version or row.client_os %}{{ row.app_version or '—' }} <span>{{ row.client_os or '—' }}</span>{% else %}—{% endif %}</td>
+        <td class="note{% if not row.note %} blank{% endif %}">
+          {% if row.note and row.note|length > 80 %}
+          <details><summary>完整備註（{{ row.note|length }} 字）</summary><div>{{ row.note }}</div></details>
+          {% else %}<div>{{ row.note or '—' }}</div>{% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {{ pagination() }}
+  {% else %}
+  <div class="empty">
+    {{ icon('search') }}
+    <h2>沒有符合條件的登入紀錄</h2>
+    {% if filtered %}<p>請確認完整帳號，或放寬事件與時間範圍。</p><a href="{{ reset_url }}">查看全部紀錄</a>{% endif %}
+  </div>
+  {% endif %}
+</section>
+{% endif %}
+{% if not prune_preview and not error %}{{ cleanup() }}{% endif %}
+{% endblock %}

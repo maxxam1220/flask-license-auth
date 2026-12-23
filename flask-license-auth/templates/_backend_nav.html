@@ -1,30 +1,3 @@
-{# Shared, self-contained navigation for the backend pages. #}
-{% macro styles() -%}
-<style>
-  .backend-nav { display: flex; align-items: center; flex-wrap: wrap; gap: 16px; flex-shrink: 0; max-width: 100%; }
-  .backend-tabs { display: flex; gap: 5px; padding: 4px; border: 1px solid #304058; border-radius: 12px; background: #0e1724; }
-  .backend-link, .backend-logout {
-    display: inline-flex; align-items: center; justify-content: center;
-    min-height: 42px; padding: 9px 16px; border: 1px solid transparent;
-    border-radius: 8px; color: #b5c4d9; font: inherit; font-size: 13px; font-weight: 600;
-    line-height: 1.45; text-decoration: none; text-align: center;
-  }
-  .backend-link:hover { color: #eef5ff; background: #1c2c42; }
-  .backend-link[aria-current="page"] { color: #bddcff; background: #203651; border-color: #41658e; }
-  .backend-logout-form { margin: 0; }
-  .backend-logout { color: #d0bfd0; border-color: #4c4458; background: transparent; cursor: pointer; }
-  .backend-logout:hover { color: #fff0f4; background: #342939; border-color: #866d80; }
-  .backend-nav a:focus-visible, .backend-nav button:focus-visible { outline: 3px solid #75b4ff; outline-offset: 3px; }
-  @media (max-width: 700px) {
-    .backend-nav { width: 100%; gap: 10px; }
-    .backend-tabs { flex: 1 1 100%; min-width: 0; }
-    .backend-link { flex: 1; min-width: 0; padding: 9px 8px; }
-    .backend-logout-form { margin-left: auto; }
-    .backend-logout { min-height: 44px; padding: 9px 13px; flex: none; }
-  }
-</style>
-{%- endmacro %}
-
 {% macro navigation(active_page) -%}
 <nav class="backend-nav" aria-label="後台導覽">
   <div class="backend-tabs">
@@ -84,18 +57,9 @@
   .auth-success { color: #bdedd9; background: #142f2c; border-color: #386b60; }
   .auth-retry { margin-top: 6px; font-size: 12px; }
   .auth-footer { margin-top: 23px; text-align: center; color: #8197b4; font-size: 11px; }
-  .security-shell { width: min(1200px, 100%); margin: 0 auto; padding: 28px 32px 40px; }
-  .security-header { display: flex; align-items: center; justify-content: space-between; gap: 24px; margin-bottom: 30px; }
-  .security-header h1 { font-size: clamp(25px, 4vw, 32px); }
-  .security-eyebrow { color: var(--muted); font-size: 12px; letter-spacing: .1em; margin-bottom: 7px; }
-  .security-card { width: min(600px, 100%); margin: 0 auto; }
-  .account-caption { margin: 14px 0 23px; padding: 11px 14px; border-radius: 8px; background: #19283a; color: #a9c0dd; font-size: 12px; overflow-wrap: anywhere; }
-  .account-caption strong { color: #e4eefb; font-size: 13px; }
   @media (max-width: 700px) {
     .auth-shell { padding: 28px 16px; }
     .auth-card { padding: 24px 20px; }
-    .security-shell { padding: 20px 16px 32px; }
-    .security-header { align-items: flex-start; flex-direction: column; gap: 17px; margin-bottom: 22px; }
   }
   @media (max-width: 360px) {
     .auth-card { padding: 22px 16px; }

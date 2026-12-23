@@ -281,6 +281,27 @@ class WebAuthTests(unittest.TestCase):
         self.assertEqual(self.db.state["failed_attempts"], 0)
         self.assertIsNone(self.db.state["locked_until"])
 
+    def test_password_form_uses_backend_navigation_and_empty_masked_fields(self):
+        self.login()
+        response = self.client.get("/account/password")
+        self.assertEqual(response.status_code, 200)
+        html = response.get_data(as_text=True)
+        self.assertIn('/static/backend.css', html)
+        self.assertIn('/static/web_auth.js', html)
+        self.assertNotIn('/static/list-filters.js', html)
+        self.assertIn('href="/account/password" aria-current="page"', html)
+        self.assertEqual(html.count('aria-current="page"'), 1)
+        form = html.split('action="/account/password"', 1)[1].split('</form>', 1)[0]
+        self.assertIn(f'name="csrf_token" value="{self.token()}"', form)
+        self.assertNotIn(INITIAL_PASSWORD, form)
+        self.assertEqual(form.count('autocomplete="new-password"'), 2)
+        self.assertIn('autocomplete="current-password"', form)
+        for name in ("current_password", "new_password", "confirm_password"):
+            field = form.split(f'<input id="{name}"', 1)[1].split('>', 1)[0]
+            self.assertIn('type="password"', field)
+            self.assertNotIn("value=", field)
+            self.assertIn(f'data-toggle-password="{name}"', form)
+
     def test_change_password_commits_hash_and_version_together_and_invalidates_sessions(self):
         other = self.app.test_client()
         self.assertEqual(self.login(remember=True).status_code, 302)

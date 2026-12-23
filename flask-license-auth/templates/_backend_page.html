@@ -1,0 +1,84 @@
+{% import '_backend_nav.html' as backend %}
+{% macro icon(name) -%}
+  <svg class="icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    {%- if name == 'download' %}<path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/>
+    {%- elif name == 'search' %}<circle cx="10" cy="10" r="6.8"/><path d="m15 15 6 6"/>
+    {%- elif name == 'clock' %}<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>
+    {%- elif name == 'filter' %}<path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/>
+    {%- elif name == 'previous' %}<path d="m15 6-6 6 6 6"/>
+    {%- elif name == 'next' %}<path d="m9 6 6 6-6 6"/>
+    {%- elif name == 'down' %}<path d="M12 4v16m-6-6 6 6 6-6"/>
+    {%- elif name == 'device' %}<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M9 21h6m-3-4v4"/>
+    {%- elif name == 'account' %}<circle cx="12" cy="7.5" r="4"/><path d="M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2"/>
+    {%- elif name == 'info' %}<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.1"/>
+    {%- elif name == 'up' %}<path d="M12 20V4m-6 6 6-6 6 6"/>
+    {%- endif %}
+  </svg>
+{%- endmacro %}
+
+{% macro filter_toggle(filtered) -%}
+  <button type="button" hidden class="btn filter-toggle" aria-expanded="true" aria-controls="filters">{{ icon('filter') }}篩選{% if filtered %}中{% endif %}</button>
+{%- endmacro %}
+
+{% macro search_actions() -%}
+  <div class="actions">
+    <button class="btn primary" type="submit">{{ icon('search') }}查詢</button>
+    <a class="reset" href="{{ reset_url }}" aria-label="重設並清除篩選">重設</a>
+  </div>
+{%- endmacro %}
+
+{% macro quick_pager() -%}
+  {% if total_pages > 1 %}
+  <nav aria-label="快速翻頁" class="pager">
+    {% if prev_url %}<a href="{{ prev_url }}" aria-label="上一頁">{{ icon('previous') }}</a>{% else %}<span aria-disabled="true">{{ icon('previous') }}</span>{% endif %}
+    <span class="page-index"><span class="sr-only">第</span>{{ page }} <span>/</span> {{ total_pages }}<span class="sr-only"> 頁</span></span>
+    {% if next_url %}<a href="{{ next_url }}" aria-label="下一頁">{{ icon('next') }}</a>{% else %}<span aria-disabled="true">{{ icon('next') }}</span>{% endif %}
+  </nav>
+  {% endif %}
+{%- endmacro %}
+
+{% macro pagination() -%}
+  <nav class="pagination" aria-label="查詢結果分頁">
+    <span>顯示第 {{ "{:,}".format(start_row) }}–{{ "{:,}".format(end_row) }} 筆，共 {{ "{:,}".format(summary.total) }} 筆</span>
+    <div class="actions">
+      {% for label, href in [('第一頁', first_url if prev_url else none), ('上一頁', prev_url), ('下一頁', next_url), ('最後頁', last_url if next_url else none)] %}
+      {% if loop.index == 3 %}<span class="page-index">{{ page }} / {{ total_pages }}</span>{% endif %}
+      {% if href %}<a href="{{ href }}">{{ label }}</a>{% else %}<span aria-disabled="true">{{ label }}</span>{% endif %}
+      {% endfor %}
+    </div>
+  </nav>
+{%- endmacro %}
+
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>{{ page_title }} ｜ INVIMB 授權後台</title>
+  <link rel="icon" href="{{ url_for('static', filename='favicon.ico') }}?v=2" type="image/x-icon">
+  <link rel="stylesheet" href="{{ url_for('static', filename='backend.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename=active_page ~ '.css') }}">
+  {% if active_page == 'password' %}
+  <script src="{{ url_for('static', filename='web_auth.js') }}" defer></script>
+  {% else %}
+  <script type="module" src="{{ url_for('static', filename='list-filters.js') }}"></script>
+  {% endif %}
+</head>
+<body>
+  <header class="masthead">
+    <div class="shell">
+      <div class="brand">
+        <svg aria-hidden="true" width="27" height="27" fill="currentColor" viewBox="0 0 28 28">
+          <path d="M7 2h21l-2 5H5zm5 7h7l-4 10H8zm-10 12h21l-2 5H0z"/>
+        </svg>
+        INVIMB <span>授權後台</span>
+      </div>
+      {{ backend.navigation(active_page) }}
+    </div>
+  </header>
+  <main class="shell">
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

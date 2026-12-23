@@ -1,0 +1,97 @@
+:root { --amber: #efc27a; }
+.heading { min-height: 40px; }
+.readonly { color: var(--quiet); font-size: 13px; }
+.filters { grid-template-columns: minmax(0, 2fr) minmax(156px, 1fr) 112px auto; }
+.warning { --signal: var(--amber); }
+.stats { flex-wrap: wrap; row-gap: 6px; }
+.stat, .state { white-space: nowrap; }
+
+.col-code { width: 24%; }
+.col-state { width: 13%; }
+.col-expiry { width: 22%; }
+.col-slots { width: 13%; }
+.col-bound { width: 9%; }
+code, .expiry time { font: 14px/1.55 Consolas, "SFMono-Regular", monospace; }
+code { user-select: all; }
+.license-code { font-weight: 600; color: var(--text); }
+.mobile-label { display: none; }
+.license summary, .more-devices summary { color: var(--blue); font-size: 13px; scroll-margin-top: 64px; }
+.license summary span { white-space: nowrap; }
+.license details[open] .license-code { display: block; margin-top: 6px; }
+.days, .full-label { display: inline-block; margin-left: 7px; font-size: 12px; color: var(--quiet); }
+.full, .full-label { color: var(--amber); }
+.failed .slots, .unbound { color: var(--quiet); }
+.device-list { list-style: none; margin: 0; padding: 0; }
+.device-list code { font-size: 13px; }
+.device-list .match { color: var(--blue); font-weight: 700; }
+.more-devices summary { padding-top: 4px; }
+.more-devices[open] summary { padding-bottom: 4px; }
+.capacity, .usage-note { display: flex; gap: 8px; color: var(--quiet); font-size: 13px; }
+.capacity { align-items: center; padding: 15px 20px; border-top: 1px solid var(--line); }
+.capacity span + span { border-left: 1px solid var(--edge); margin-left: 10px; padding-left: 18px; }
+.capacity b { color: var(--text); font-size: 14px; margin-inline: 2px; }
+.usage-note { margin-top: 17px; line-height: 1.7; }
+.usage-note .icon { width: 16px; margin-top: 2px; }
+
+@media (min-width: 1260px) {
+  .device-list code { font-size: 14px; }
+  .license-code { font-size: 15px; }
+}
+@media (max-width: 1100px) {
+  .capacity { padding-inline: 14px; }
+  .col-code { width: 23%; }
+  .col-state { width: 12%; }
+  .col-slots { width: 13%; }
+}
+@media (max-width: 990px) {
+  .filters { grid-template-columns: minmax(0, 1fr) 158px 92px auto; }
+  .col-code { width: 24%; }
+  .col-state { width: 14%; }
+  .col-expiry { width: 17%; }
+  .col-slots { width: 12%; }
+  .col-bound { width: 10%; }
+  .days, .full-label { display: block; margin: 1px 0 0; }
+  code, .expiry time { font-size: 13px; }
+}
+@media (max-width: 740px) {
+  .heading { min-height: 0; }
+  .readonly { font-size: 12px; }
+  .filters { grid-template-columns: minmax(0, 1fr) 110px auto; }
+  .field-search { grid-column: 1 / -1; }
+  tbody tr {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "license state" "expiry expiry" "bound slots" "addresses addresses";
+    padding-bottom: 14px;
+    gap: 6px 10px;
+    font-size: 13px;
+  }
+  .license { grid-area: license; }
+  .license-code { font-size: 15px; }
+  .state { grid-area: state; justify-self: end; }
+  .expiry { grid-area: expiry; }
+  .mobile-label { display: inline-block; color: var(--quiet); margin-right: 7px; }
+  .slots { grid-area: slots; text-align: right; }
+  .bound { grid-area: bound; }
+  .days, .full-label { display: inline-block; margin: 0 0 0 7px; }
+  .addresses { grid-area: addresses; }
+  .unbound { display: none; }
+  .addresses:has(.unbound) { display: none; }
+  .device-list { display: flex; flex-wrap: wrap; gap: 2px 18px; }
+  .device-list li { min-width: 0; }
+  .more-devices summary { padding-block: 7px; }
+  .capacity { padding: 14px 0; flex-wrap: wrap; gap: 6px; }
+  .capacity span + span { margin-left: 4px; padding-left: 10px; }
+}
+@media (max-width: 520px) {
+  .readonly { display: none; }
+  .filters { grid-template-columns: minmax(0, 1fr) minmax(94px, .65fr); }
+  .filters .actions { grid-column: 1 / -1; }
+  .filters .primary { flex: 1; }
+  .filters .reset { padding-inline: 14px; }
+  .capacity, .usage-note { font-size: 12px; }
+}
+@media (max-width: 374px) {
+  .capacity .icon { display: none; }
+  .capacity b { margin: 0; }
+  .license-code { font-size: 14px; }
+}
