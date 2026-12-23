@@ -1,9 +1,7 @@
 """Audit browsing and explicit, bounded retention cleanup for the admin website."""
-import csv
 from datetime import datetime, timedelta, timezone
 import hmac
 import hashlib
-import io
 import re
 import secrets
 from urllib.parse import urlencode
@@ -12,6 +10,7 @@ from zoneinfo import ZoneInfo
 from flask import flash, get_flashed_messages, redirect, render_template, request, session, url_for
 from psycopg2.extras import Json, RealDictCursor
 
+from audit_xlsx import CellTooLong, login_history_xlsx
 from security import csrf_token, valid_csrf_token
 
 
@@ -172,20 +171,12 @@ def _template_context(filters, *, rows=None, summary=None, page=1, error=""):
         "next_url": _query_url("audit_list", filters, page + 1) if page < total_pages else None,
         "first_url": _query_url("audit_list", filters, 1),
         "last_url": _query_url("audit_list", filters, total_pages),
-        "export_url": _query_url("audit_export_csv", filters),
+        "export_url": _query_url("audit_export_xlsx", filters), "export_limit": EXPORT_LIMIT,
         "reset_url": url_for("audit_list"), "prune_url": url_for("audit_prune"),
         "action_labels": ACTION_LABELS, "error": error,
         "message": "\n".join(get_flashed_messages(category_filter=["success"])),
         "prune_preview": preview_display, "csrf_token": csrf_token, "time_help": TIME_HELP,
     }
-
-
-def _csv_cell(value):
-    text = "" if value is None else str(value)
-    first = text.lstrip(" \t\r\n\v\f\x00\ufeff")
-    if text.startswith(("\t", "\r", "\n")) or first.startswith(("=", "+", "-", "@")):
-        return "'" + text
-    return text
 
 
 def register_audit_routes(app, get_db, admin_username):
@@ -220,7 +211,7 @@ def register_audit_routes(app, get_db, admin_username):
             return render_error(request.args, "暫時無法讀取稽核紀錄，請稍後再試。", 500)
         return render_template("audit.html", **_template_context(filters, rows=rows, summary=summary, page=page))
 
-    def audit_export_csv():
+    def audit_export_xlsx():
         if not session.get("logged_in"):
             return redirect("/login")
         try:
@@ -233,19 +224,20 @@ def register_audit_routes(app, get_db, admin_username):
                     cursor.execute(_ROWS_SQL.format(where=where) + " LIMIT %s", parameters + [EXPORT_LIMIT + 1])
                     rows = cursor.fetchall()
         except Exception:
-            app.logger.exception("Audit CSV query failed")
+            app.logger.exception("Audit XLSX query failed")
             return render_error(request.args, "暫時無法匯出稽核紀錄，請稍後再試。", 500)
         if len(rows) > EXPORT_LIMIT:
             return render_error(request.args, "符合條件的紀錄超過 5,000 筆，請縮小時間或帳號範圍後再下載；此次未匯出檔案。", 409)
-        output = io.StringIO(newline="")
-        output.write("\ufeff")
-        writer = csv.writer(output)
-        writer.writerow(["time_tw", "username", "action", "machine", "local_ip", "public_ip", "version", "os", "note"])
-        columns = ("event_time", "username", "action", "machine_name", "local_ip", "public_ip", "app_version", "client_os", "note")
-        for row in rows:
-            writer.writerow([_csv_cell(row.get(column)) for column in columns])
-        response = app.response_class(output.getvalue().encode("utf-8"), content_type="text/csv; charset=utf-8")
-        response.headers["Content-Disposition"] = 'attachment; filename="audit_login.csv"'
+        try:
+            output = login_history_xlsx(rows, ACTION_LABELS)
+        except CellTooLong:
+            return render_error(request.args, "紀錄有欄位超過 Excel 單格 32,767 字上限，未匯出檔案。", 409)
+        except Exception:
+            app.logger.exception("Audit XLSX generation failed")
+            return render_error(request.args, "暫時無法產生 Excel 檔案，請稍後再試。", 500)
+        response = app.response_class(
+            output, content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        response.headers["Content-Disposition"] = 'attachment; filename="audit_login.xlsx"'
         return response
 
     def audit_prune():
@@ -342,11 +334,11 @@ def register_audit_routes(app, get_db, admin_username):
         return redirect(_query_url("audit_list", filters, page))
 
     app.add_url_rule("/audit", endpoint="audit_list", view_func=audit_list, methods=["GET"])
-    app.add_url_rule("/audit/export.csv", endpoint="audit_export_csv", view_func=audit_export_csv, methods=["GET"])
+    app.add_url_rule("/audit/export.xlsx", endpoint="audit_export_xlsx", view_func=audit_export_xlsx, methods=["GET"])
     app.add_url_rule("/audit/prune", endpoint="audit_prune", view_func=audit_prune, methods=["POST"])
 
     @app.after_request
     def audit_no_store(response):
-        if request.endpoint in {"audit_list", "audit_export_csv", "audit_prune"}:
+        if request.endpoint in {"audit_list", "audit_export_xlsx", "audit_prune"}:
             response.headers["Cache-Control"] = "no-store"
         return response

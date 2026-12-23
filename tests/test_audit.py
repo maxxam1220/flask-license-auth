@@ -1,11 +1,12 @@
 """Offline audit-route regressions; no migrations, real database, or network."""
-import csv
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 import io
 from pathlib import Path
 import sys
 import unittest
+from xml.etree import ElementTree as ET
+from zipfile import ZipFile
 from unittest.mock import patch
 
 from flask import Flask, template_rendered
@@ -134,7 +135,7 @@ class AuditTests(unittest.TestCase):
     def test_all_audit_routes_require_browser_login_before_database(self):
         with self.client.session_transaction() as session:
             session.clear()
-        for method, path in (("GET", "/audit"), ("GET", "/audit/export.csv"),
+        for method, path in (("GET", "/audit"), ("GET", "/audit/export.xlsx"),
                              ("POST", "/audit/prune")):
             with self.subTest(path=path):
                 response = self.client.open(path, method=method,
@@ -151,7 +152,7 @@ class AuditTests(unittest.TestCase):
                     {"from": "2026-09-25T12:00", "to": "2026-09-24T12:00"},
                     {"from": "0001-01-01T00:00"}, {"to": "9999-12-31T23:59"},
                     {"username": "x" * 2000}, {"action": "x" * 2000}]
-        for path in ("/audit", "/audit/export.csv"):
+        for path in ("/audit", "/audit/export.xlsx"):
             for query in invalid:
                 with self.subTest(path=path, query=query):
                     self.assertEqual(self.client.get(path, query_string=query).status_code, 400)
@@ -163,7 +164,7 @@ class AuditTests(unittest.TestCase):
         self.assertEqual(self.client.get("/audit", query_string=query).status_code, 200)
         summary, listing = self.db.calls
         self.db.clear_calls()
-        self.assertEqual(self.client.get("/audit/export.csv", query_string=query).status_code, 200)
+        self.assertEqual(self.client.get("/audit/export.xlsx", query_string=query).status_code, 200)
         export = self.db.calls[0]
         expected = (query["username"], query["action"],
                     datetime(2026, 9, 23, 16, tzinfo=timezone.utc),
@@ -221,28 +222,73 @@ class AuditTests(unittest.TestCase):
         self.assertIn("&lt;img", html)
         self.assertIn("future_action", html)
 
-    def test_csv_has_bom_and_escapes_formula_prefixes(self):
-        for attack in ("=SUM(1,2)", "+command", "-command", "@command", "\t=command", "\r=command", "\n=command", "  =command"):
-            with self.subTest(prefix=repr(attack[:3])):
-                self.db.rows = [{**ROW, "username": attack, "note": attack}]
-                response = self.client.get("/audit/export.csv")
-                self.assertEqual(response.status_code, 200)
-                self.assertTrue(response.data.startswith(b"\xef\xbb\xbf"))
-                self.assertIn("attachment", response.headers["Content-Disposition"])
-                rows = list(csv.reader(io.StringIO(response.data.decode("utf-8-sig"))))
-                self.assertEqual(len(rows), 2)
-                self.assertGreaterEqual(rows[1].count("'" + attack), 2)
-
-    def test_csv_cap_never_silently_truncates(self):
-        self.db.rows = [dict(ROW)] * 5000
-        response = self.client.get("/audit/export.csv")
+    def xlsx_sheet(self, response):
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(len(list(csv.reader(io.StringIO(response.data.decode("utf-8-sig"))))), 5001)
-        self.assertEqual(self.db.calls[-1][1][-1], 5001)
-        self.db.rows = [dict(ROW)] * 5001
-        response = self.client.get("/audit/export.csv")
-        self.assertEqual(response.status_code, 409)
-        self.assertNotIn("attachment", response.headers.get("Content-Disposition", ""))
+        self.assertEqual(response.mimetype, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        self.assertIn("no-store", response.headers["Cache-Control"])
+        self.assertIn('filename="audit_login.xlsx"', response.headers["Content-Disposition"])
+        with ZipFile(io.BytesIO(response.data)) as archive:
+            self.assertIsNone(archive.testzip())
+            data = ET.fromstring(archive.read("xl/worksheets/sheet1.xml"))
+            shared = ET.fromstring(archive.read("xl/sharedStrings.xml"))
+            strings = ["".join(item.itertext()) for item in shared]
+            if data.find(".//{*}c[@r='A2']") is not None:
+                self.assertIn("yyyy-mm-dd hh:mm:ss", archive.read("xl/styles.xml").decode())
+        self.assertIsNone(data.find(".//{*}f"))
+        self.assertIsNone(data.find(".//{*}hyperlinks"))
+        self.assertEqual(data.find(".//{*}pane").get("state"), "frozen")
+        return data, strings
+
+    def test_xlsx_preserves_literal_values_and_local_dates(self):
+        values = ["00123", "=SUM(1,2)", "+command", "-command", "@command", "\t=command",
+                  "\n=command", "  =command", "https://example.org", "測試<>&"]
+        self.db.rows = [dict(ROW, username=s, note=s) for s in values]
+        self.db.rows[-1].update(action="future_action")
+        sheet, strings = self.xlsx_sheet(self.client.get("/audit/export.xlsx"))
+        self.assertEqual(sheet.find("{*}autoFilter").get("ref"), "A1:J11")
+        self.assertIn("登入時間（台北）", strings)
+        self.assertIn("登入成功", strings)
+        self.assertIn("future_action", strings)
+        cells = {c.get("r"): c for c in sheet.findall(".//{*}c")}
+        for index, expected in enumerate(values, start=2):
+            for col in ("B", "I"):
+                cell = cells[f"{col}{index}"]
+                self.assertEqual(cell.get("t"), "s")
+                self.assertEqual(strings[int(cell.findtext("{*}v"))], expected)
+        serial = float(cells["A2"].findtext("{*}v"))
+        self.assertEqual((datetime(1899, 12, 30) + timedelta(days=serial)).replace(microsecond=0),
+                         datetime(2026, 9, 24, 8))
+
+    def test_xlsx_empty_has_headers_and_cap_never_silently_truncates(self):
+        for count in (0, 5000):
+            self.db.rows = [dict(ROW)] * count
+            sheet, strings = self.xlsx_sheet(self.client.get("/audit/export.xlsx"))
+            self.assertIn("使用者帳號", strings)
+            self.assertEqual(len(sheet.findall(".//{*}row")), count + 1)
+            self.assertEqual(self.db.calls[-1][1][-1], 5001)
+        for rows in ([dict(ROW)] * 5001, [dict(ROW, note="長" * 32768)]):
+            self.db.rows = rows
+            response = self.client.get("/audit/export.xlsx")
+            self.assertEqual(response.status_code, 409)
+            self.assertNotIn("attachment", response.headers.get("Content-Disposition", ""))
+            self.assertNotIn("沒有符合條件", response.get_data(as_text=True))
+
+    def test_summary_and_export_use_the_current_query_not_the_page(self):
+        self.db.summary = dict(total=58, success=51, failed=4)
+        html = self.client.get("/audit?username=00123&page=2&limit=25").get_data(as_text=True)
+        self.assertIn('href="/audit/export.xlsx?username=00123&amp;limit=25"', html)
+        self.assertIn("其他 <b>3</b>", html)
+        self.assertIn("顯示第 26–26 筆", html)
+        self.assertNotIn("CSV", html)
+
+    def test_preview_is_above_results_and_failed_refresh_does_not_offer_stale_confirm(self):
+        preview = self.preview()
+        html = self.client.get("/audit").get_data(as_text=True)
+        self.assertLess(html.index('name="preview_token"'), html.index("<table"))
+        self.assertIn(preview["token"], html)
+        error = self.post(operation="preview", days="0").get_data(as_text=True)
+        self.assertIn('role="alert"', error)
+        self.assertNotIn('name="preview_token"', error)
 
     def test_prune_invalid_csrf_days_and_missing_preview_never_open_database(self):
         for token in (None, "wrong"):

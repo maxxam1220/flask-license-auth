@@ -4,3 +4,4 @@ psycopg2-binary
 gunicorn
 gspread>=6.0.0
 google-auth>=2.0.0
+XlsxWriter>=3.2.0,<4

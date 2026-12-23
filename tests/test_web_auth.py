@@ -160,6 +160,7 @@ class WebAuthTests(unittest.TestCase):
         app.jinja_env.globals["csrf_token"] = csrf_token
         app.add_url_rule("/admin", "admin", lambda: "protected admin")
         app.add_url_rule("/audit", "audit_list", lambda: "protected audit")
+        app.add_url_rule("/audit/export.xlsx", "audit_export_xlsx", lambda: "protected export")
         for endpoint, path in (("public_api", "/api/ping"), ("check_license", "/check_license")):
             app.add_url_rule(path, endpoint, lambda: jsonify(ok=True), methods=["GET", "POST"])
         web_auth.register_web_auth(app, self.db, USER, initial_password)
@@ -184,6 +185,14 @@ class WebAuthTests(unittest.TestCase):
                     confirm_password=NEW_PASSWORD, csrf_token=self.token())
         data.update(overrides)
         return self.client.post("/account/password", data=data)
+
+    def test_xlsx_download_rejects_stale_or_missing_admin_sessions(self):
+        path = "/audit/export.xlsx"
+        self.assertEqual(self.client.get(path).status_code, 302)
+        self.assertEqual(self.login().status_code, 302)
+        self.assertEqual(self.client.get(path).status_code, 200)
+        self.db.state["session_version"] += 1
+        self.assertEqual(self.client.get(path).status_code, 302)
 
     def test_initial_environment_login_rotates_session_and_uses_locked_shared_state(self):
         with self.client.session_transaction() as state:

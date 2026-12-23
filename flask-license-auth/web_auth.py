@@ -17,7 +17,7 @@ REMEMBER_COOKIE_NAME = "web_admin_username"
 MAX_FAILURES = 5
 LOCK_SECONDS = 5 * 60
 MAX_PASSWORD_LENGTH = 128
-PROTECTED_ENDPOINTS = frozenset({"admin", "audit_list", "audit_export_csv", "audit_prune", "change_password"})
+PROTECTED_ENDPOINTS = frozenset({"admin", "audit_list", "audit_export_xlsx", "audit_prune", "change_password"})
 WEB_ENDPOINTS = PROTECTED_ENDPOINTS | {"login", "logout"}
 
 

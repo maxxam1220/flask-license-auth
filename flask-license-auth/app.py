@@ -1858,7 +1858,7 @@ def api_audit_log():
 
     return jsonify({"ok": True})
 
-# Login audit queries, CSV exports and previewed retention cleanup.
+# Login audit queries, XLSX exports and previewed retention cleanup.
 register_audit_routes(app, lambda: db_conn(), USERNAME)
 
 @app.route("/export_barcode53_backup", methods=["GET"])
