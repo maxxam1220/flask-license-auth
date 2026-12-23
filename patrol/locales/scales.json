@@ -30,7 +30,7 @@
   "借用時間": {"vi":"Mượn lúc","id":"Waktu peminjaman"},
   "目前沒有借用中的磅秤。": {"vi":"Bạn chưa mượn cân nào.","id":"Anda tidak sedang meminjam timbangan."},
   "磅秤歸還後須充電滿 8 小時才能再借用。": {"vi":"Sau khi trả, cân phải được sạc đủ 8 giờ mới có thể mượn lại.","id":"Setelah dikembalikan, timbangan harus diisi daya selama 8 jam sebelum dapat dipinjam lagi."},
-  "雲端紀錄": {"vi":"Nhật ký trên đám mây","id":"Riwayat di cloud"},
+  "雲端資料": {"vi":"Dữ liệu đám mây","id":"Data di cloud"},
   "列印 QR 標籤": {"vi":"In nhãn QR","id":"Cetak label QR"},
   "每 30 秒自動更新。借還請使用上方 SCAN。": {"vi":"Tự cập nhật mỗi 30 giây. Nhấn SCAN ở trên để mượn và trả cân.","id":"Diperbarui setiap 30 detik. Gunakan SCAN di atas untuk meminjam dan mengembalikan timbangan."},
   "暫時無法更新，目前顯示上次查詢結果。": {"vi":"Chưa thể cập nhật. Đang hiển thị kết quả lần trước.","id":"Pembaruan gagal. Hasil terakhir masih ditampilkan."},

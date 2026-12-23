@@ -43,6 +43,7 @@ def test_own_loans_scan_required_and_eight_hour_boundary(application, register, 
     client = connected(application, users["inspector"])
     page = client.get("/scales/").text
     assert "/scales/action" not in page and "/scales/status" not in page and "/scales/tag/" not in page
+    assert "docs.google.com" not in page
     assert submit(client, "manual").status_code == 403
     assert client.get(tags[0]).status_code == 404
     assert client.get("/scales/scan").status_code == 405
@@ -100,7 +101,8 @@ def test_privacy_and_assisted_return_preserve_both_actors(application, register)
     board = other.get("/scales/status").text
     assert "Inspector Alpha" in board and "Đang cho mượn" in board and "Cân 01" in board
     assert "/scales/action" not in board and "/scales/tag/" not in board and "/scales/edit" not in board
-    assert "docs.google.com" not in board
+    assert f'href="{application.config["SCALE_SHEET_URL"]}"' in board and "Dữ liệu đám mây" in board
+    assert "/scales/labels" not in board and "data-edit-scale" not in board
     ticket = scan(other, tags[0])
     assert "Trả hộ và sạc cân" in other.get("/scales/").text
     assert submit(other, ticket, "return").status_code == 303

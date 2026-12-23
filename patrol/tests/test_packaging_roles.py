@@ -8,7 +8,7 @@ from i18n import translate
 from models import DeviceBinding, User, db
 from scale_models import seed_scales
 from test_app import PASSWORD, application, login, seeded
-from test_frontend_navigation import mobile_links
+from test_frontend_navigation import Anchors, mobile_links
 from test_general_manager_role import assign
 from test_quality_auditor import Links
 
@@ -25,6 +25,7 @@ def management(application, seeded):
 @pytest.mark.parametrize("role,label,language,may_view", [
     ("packaging_line", "包裝產線", "vi", False),
     ("packaging_admin", "包裝行政", "zh-Hant", True),
+    ("packaging_admin", "包裝行政", "vi", True),
 ])
 def test_packaging_login_password_setup_binding_and_navigation(application, management, role, label, language, may_view):
     assert f'<option value="{role}">{label}</option>' in management.get("/admin/users").text
@@ -48,25 +49,40 @@ def test_packaging_login_password_setup_binding_and_navigation(application, mana
     assert setup.status_code == 200 and "data-qr-start" not in setup.text
     assert urlsplit(staff.get("/scales/").location).path == "/change-password"
     fresh = PASSWORD + "-pack"
+    home = "/scales/status" if may_view else "/scales/"
     assert staff.post("/change-password", data={
         "current_password": PASSWORD, "new_password": fresh, "confirm_password": fresh,
-    }).location == "/scales/"
-    assert staff.get("/").location == staff.get("/login?next=/dashboard").location == "/scales/"
-    assert staff.get("/api/ui-preferences").get_json()["home_url"] == "/scales/"
+    }).location == home
+    assert staff.get("/").location == staff.get("/login?next=/dashboard").location == home
+    assert staff.get("/api/ui-preferences").get_json()["home_url"] == home
+    assert staff.post("/logout").location == "/login"
+    assert staff.post("/login", data={"username": user.username, "password": fresh}).location == home
     assert staff.post("/devices/request", data={"label": "我的手機"}).status_code == 302
     binding = db.session.scalar(db.select(DeviceBinding).where(DeviceBinding.user_id == user.id))
     assert binding.status == "pending"
     assert management.post(f"/admin/devices/{binding.id}/approve").status_code == 302
     assert translate("這個瀏覽器已核准，可以掃描磅秤。", language) in staff.get("/devices").text
-    nav = ["/scales/", "/scales/status", "/devices"] if may_view else ["/scales/", "/devices"]
+    nav = ["/scales/status", "/scales/", "/devices"] if may_view else ["/scales/", "/devices"]
+    sheet_url = application.config["SCALE_SHEET_URL"]
     for path in nav + ["/change-password"]:
         page = staff.get(path)
         assert page.status_code == 200 and "camera=(self)" in page.headers["Permissions-Policy"]
         assert translate(label, language) in page.text
-        assert [link["href"] for link in mobile_links(page)] == nav
-        assert set(nav) <= Links(page.text).targets <= set(nav) | {
+        mobile = mobile_links(page)
+        assert [link["href"] for link in mobile] == nav
+        if path in nav:
+            assert [link["href"] for link in mobile if link.get("aria-current") == "page"] == [path]
+        allowed = set(nav) | {
             "/change-password", "/logout", "/scales/scan", "", f"/devices/{binding.id}/revoke",
         }
+        if path == "/scales/status":
+            allowed.add(urlsplit(sheet_url).path)
+            assert [a.get("href") for a in Anchors(page.text).links].count(sheet_url) == 1
+            assert ("Dữ liệu đám mây" if language == "vi" else "雲端資料") in page.text
+            assert "data-edit-scale" not in page.text and "scale-editor" not in page.text
+        else:
+            assert sheet_url not in page.text
+        assert set(nav) <= Links(page.text).targets <= allowed
         assert "data-scales-only" in page.text and "data-scales-scan" in page.text
         assert "data-offline-open" not in page.text and "offline-update.js" not in page.text
         assert 'data-offline-workspace="false"' in page.text

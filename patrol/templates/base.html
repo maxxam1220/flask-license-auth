@@ -11,7 +11,7 @@
 {% set show_issue_nav = workspace_nav and (current_user.role != 'executor' or can_view_executor_issues) %}
 {% set issue_nav_label = '異常處理' if can_view_executor_issues else '異常追蹤' %}
 {% set ready_nav_href = url_for('ready') %}
-{% set workspace_home_active = request.endpoint == ('scales.home' if is_packaging_user else 'pest.home' if is_quality_auditor else 'dashboard') %}
+{% set workspace_home_active = request.path == home_url if is_packaging_user else request.endpoint == ('pest.home' if is_quality_auditor else 'dashboard') %}
 {% set scales_page = is_packaging_user or (can_access_scales and request.blueprint == 'scales') %}
 {% set show_offline = not is_quality_auditor and not scales_page %}
 {% set scan_label = '掃描磅秤' if scales_page else '掃描病媒設備' if is_quality_auditor or request.blueprint == 'pest' else '掃描巡檢點' %}
@@ -20,8 +20,8 @@
   ('pest.history', '病媒檢查紀錄', 'list', request.endpoint == 'pest.history'),
   ('devices', '我的綁定', 'phone', request.endpoint == 'devices')
 ] %}
-{% set packaging_navigation = [('scales.home', '借用與歸還', 'scale', request.endpoint in ['scales.home', 'scales.scan', 'scales.action'])]
-  + ([('scales.status', '磅秤狀態', 'list', request.endpoint == 'scales.status')] if can_view_scale_status else [])
+{% set packaging_navigation = ([('scales.status', '磅秤狀態', 'list', request.endpoint == 'scales.status')] if can_view_scale_status else [])
+  + [('scales.home', '借用與歸還', 'scale', request.endpoint in ['scales.home', 'scales.scan', 'scales.action'])]
   + [('devices', '我的綁定', 'phone', request.endpoint == 'devices')] %}
 {% set dedicated_navigation = packaging_navigation if is_packaging_user else auditor_navigation if is_quality_auditor else [] %}
 {% macro dedicated_links(sidebar=false) -%}

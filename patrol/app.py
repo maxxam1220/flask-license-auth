@@ -782,7 +782,7 @@ def create_app(config=None):
         if is_quality_auditor(user):
             return url_for("pest.home")
         if is_packaging_user(user):
-            return url_for("scales.home")
+            return url_for("scales.status" if can_view_scale_status(user) else "scales.home")
         if is_production_worker(user):
             return url_for("production.home")
         return url_for("ready" if uses_simple_executor_ui(user) else "dashboard")

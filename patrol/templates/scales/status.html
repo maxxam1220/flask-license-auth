@@ -7,13 +7,13 @@
 {% endblock %}
 {% block content %}
 <div class="scales-workspace">
-  <a class="back-link" href="{{ url_for('scales.home') }}">{{ icon('back') }}{{ t('借用與歸還') }}</a>
+  {% if is_patrol_admin %}<a class="back-link" href="{{ url_for('scales.home') }}">{{ icon('back') }}{{ t('借用與歸還') }}</a>{% endif %}
   <header class="scales-heading">
     <h1>{{ t(title) }}</h1>
-    {% if is_patrol_admin %}
+    {% if can_view_scale_status %}
       <div class="scales-tools">
-        {% if sheet_url %}<a class="button button-secondary" href="{{ sheet_url }}" target="_blank" rel="noopener noreferrer">{{ icon('grid') }}{{ t('雲端紀錄') }}</a>{% endif %}
-        <a class="button button-secondary" href="{{ url_for('scales.labels') }}">{{ icon('print') }}{{ t('列印 QR 標籤') }}</a>
+        {% if sheet_url %}<a class="button button-secondary" href="{{ sheet_url }}" target="_blank" rel="noopener noreferrer">{{ icon('grid') }}{{ t('雲端資料') }}</a>{% endif %}
+        {% if is_patrol_admin %}<a class="button button-secondary" href="{{ url_for('scales.labels') }}">{{ icon('print') }}{{ t('列印 QR 標籤') }}</a>{% endif %}
       </div>
     {% endif %}
   </header>
