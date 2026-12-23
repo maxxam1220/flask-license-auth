@@ -13,4 +13,5 @@
   <button type="button" data-scan-retry hidden>{{ bi('重新開啟相機', 'Mở lại camera') }}</button>
   <p>也可使用手機內建相機掃描，或<a href="{{ url_for('production.qrs') }}">從清單選擇品項</a>。<span class="production-vi" lang="vi">(Bạn cũng có thể quét bằng camera điện thoại hoặc <a href="{{ url_for('production.qrs') }}">chọn mặt hàng từ danh sách</a>.)</span></p>
 </dialog>
-<script defer src="{{ url_for('static', filename='production-scan.js', v='scan-2') }}"></script>
+<script defer src="{{ url_for('static', filename='qr-frame.js') }}"></script>
+<script defer src="{{ url_for('static', filename='production-scan.js', v='guard-1') }}"></script>

@@ -31,7 +31,9 @@
         <td data-label="狀態">{{ status(binding.status) }}</td>
         <td data-label="申請時間"><time datetime="{{ binding.created_at.isoformat() }}Z">{{ binding.created_at|localtime }}</time></td>
         <td data-label="處理"><div class="table-actions">
-          {% if binding.status == 'pending' %}
+          {% if verify_before_write and binding.status in ('pending', 'approved') %}
+          <a class="text-link" href="{{ url_for('login', next=request.path) }}">{{ t('重新登入') }}</a>
+          {% elif binding.status == 'pending' %}
           <form action="{{ url_for('approve_device', binding_id=binding.id) }}" method="post"
                 data-confirm="核准 {{ binding.user.display_name }} 的「{{ binding.label }}」？{{ '原本的「' ~ previous.label ~ '」將無法打卡。' if previous else '' }}"
                 data-confirm-title="{{ '更換已核准的瀏覽器' if previous else '核准瀏覽器綁定' }}" data-confirm-label="確認核准">

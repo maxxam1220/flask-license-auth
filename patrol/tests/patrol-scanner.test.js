@@ -6,6 +6,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const staticDir = path.resolve(__dirname, '../static');
+const frameSource = fs.readFileSync(path.join(staticDir, 'qr-frame.js'), 'utf8');
 const source = fs.readFileSync(path.join(staticDir, 'patrol-scanner.js'), 'utf8');
 const origin = 'https://patrol.example.test';
 const nextTurn = () => new Promise(resolve => setImmediate(resolve));
@@ -50,9 +51,15 @@ function simulate(options = {}) {
     async play() {}, pause() {} });
   const hooks = { start, close, retry, status, video, keep, discard, 'draft-actions': draft,
     'status-zh': status, 'status-en': englishStatus };
+  const captions = {
+    '#patrol-scanner-title [data-i18n]': element(),
+    '#patrol-scanner-help [data-i18n]': element(),
+    '.scanner-fallback [data-i18n]': element(),
+    '[data-qr-discard] [data-i18n]': element()
+  };
   const lookup = selector => {
     const match = selector.match(/^\[data-qr-([\w-]+)\]$/);
-    return match ? hooks[match[1]] || null : null;
+    return match ? hooks[match[1]] || null : captions[selector] || null;
   };
   const dialog = element({ open: false, querySelector: lookup,
     querySelectorAll: () => [close, retry, keep, discard],
@@ -69,7 +76,10 @@ function simulate(options = {}) {
   if (options.pestPage) body.setAttribute('data-pest-page', '');
   if (options.scalesAccess) body.setAttribute('data-scales-access', '');
   if (options.scalesPage) body.setAttribute('data-scales-page', '');
+  if (options.scalesOnly) body.setAttribute('data-scales-only', '');
   start.setAttribute('data-qr-entry', options.entry || 'header');
+  starts[1].setAttribute('data-qr-entry', 'dashboard');
+  starts[2].setAttribute('data-qr-entry', 'next');
   html.append(body); body.append(background); body.append(dialog);
   hooks.dialog = dialog;
   const track = element({ stopped: false, stop() { this.stopped = true; } });
@@ -115,11 +125,30 @@ function simulate(options = {}) {
       if (tag === 'script') return {};
       if (tag === 'div') return element({ tagName: 'DIV' });
       assert.equal(tag, 'canvas');
+      let pixels, corners, frameWidth;
       return { getContext() { return {
-        drawImage() {},
+        drawImage(video, x, y, w, h) {
+          frameWidth = w;
+          pixels = options.pixels?.slice() || new Uint8ClampedArray(w * h * 4);
+        },
+        beginPath() { corners = []; },
+        moveTo(x, y) { corners.push([x, y]); },
+        lineTo(x, y) { corners.push([x, y]); },
+        closePath() {},
+        fill() {
+          // Test matrices are axis-aligned.
+          assert.equal(corners.length, 4);
+          assert.equal(this.fillStyle, '#fff');
+          const xs = corners.map(([x]) => Math.round(x));
+          const ys = corners.map(([, y]) => Math.round(y));
+          const w = frameWidth;
+          for (let y = Math.min(...ys); y < Math.max(...ys); y++) {
+            pixels.fill(255, 4 * (y*w + Math.min(...xs)), 4 * (y*w + Math.max(...xs)));
+          }
+        },
         getImageData(x, y, w, h) {
           frames.push([w, h]);
-          return { data: options.pixels || new Uint8ClampedArray(w * h * 4) };
+          return { data: pixels.slice() };
         }
       }; } };
     }
@@ -146,6 +175,7 @@ function simulate(options = {}) {
   }
   window.window = window;
   const context = vm.createContext(window);
+  vm.runInContext(frameSource, context);
   vm.runInContext(source, context);
   function click(button) { button.dispatchEvent(new Event('click')); }
   async function step() {
@@ -176,6 +206,97 @@ test('only the top mobile and desktop SCAN accept a scale tag; never navigate or
     await nextTurn();
     assert.deepEqual(scan.scalePosts, []);
     assert.deepEqual(scan.destinations, []);
+  }
+});
+
+test('admin top bar accepts equipment on patrol and pest pages while dashboard and NEXT stay patrol-only', async () => {
+  const pest = '/pest/check/lamp/1F-02', scale = '/scales/tag/' + 's'.repeat(32);
+  for (const pestPage of [true, false]) {
+    for (const entry of ['desktop', 'header']) {
+      for (const label of [pest, scale]) {
+        const s = simulate({ entry, pestPage, pestAccess: true, scalesAccess: true, detect: () => [qr(label)] });
+        s.click(s.start);
+        await nextTurn();
+        assert.deepEqual(s.destinations, []);
+        assert.deepEqual(s.pestPosts.map(p => p.label), label === pest ? [pest] : []);
+        assert.deepEqual(s.scalePosts.map(p => p.label), label === scale ? [scale] : []);
+      }
+    }
+  }
+  let label = pest;
+  const s = simulate({ pestAccess: true, scalesAccess: true, detect: () => [qr(label)] });
+  const title = s.dialog.querySelector('#patrol-scanner-title [data-i18n]');
+  for (const start of s.starts.slice(1)) {
+    s.click(start);
+    await nextTurn();
+    assert.equal(title.textContent, '掃描巡檢點');
+    assert.match(s.status.textContent, /上方 SCAN/);
+    label = scale;
+    await s.step();
+    assert.match(s.status.textContent, /上方 SCAN/);
+    assert.deepEqual(s.pestPosts, []);
+    assert.deepEqual(s.scalePosts, []);
+    label = '/c/point';
+    await s.step();
+    assert.deepEqual(s.destinations.splice(0), [label]);
+    label = pest;
+  }
+  s.click(s.start);
+  await nextTurn();
+  assert.equal(title.textContent, '掃描現場標籤');
+  assert.deepEqual(s.pestPosts.map(p => p.label), [pest]);
+});
+
+test('dedicated packaging and quality roles accept only their own equipment through top SCAN', async () => {
+  const pest = '/pest/check/box/B1F-06', scale = '/scales/tag/' + 's'.repeat(32);
+  for (const [access, expected, other] of [
+    [{ pestOnly: true, pestAccess: true }, pest, scale],
+    [{ scalesOnly: true, scalesAccess: true }, scale, pest],
+    [{ scalesPage: true, scalesAccess: true, pestAccess: true }, scale, pest]
+  ]) {
+    for (const entry of ['header', 'desktop']) {
+      let label = '/c/check1';
+      const s = simulate({ ...access, entry, detect: () => [qr(label)] });
+      s.click(s.start);
+      await nextTurn();
+      label = other;
+      await s.step();
+      assert.deepEqual([...s.destinations, ...s.pestPosts, ...s.scalePosts], []);
+      label = expected;
+      await s.step();
+      assert.deepEqual([...s.pestPosts, ...s.scalePosts].map(p => p.label), [expected]);
+    }
+  }
+});
+
+test('mixed, unrelated and identical codes must be separated before prompting or changing pages', async () => {
+  const pest = '/pest/check/box/B1F-06', scale = '/scales/tag/' + 's'.repeat(32);
+  for (const [options, label] of [
+    [{ entry: 'next' }, '/c/check1'],
+    [{ pestOnly: true, pestAccess: true }, pest],
+    [{ scalesOnly: true, scalesAccess: true }, scale],
+    [{ scalesAccess: true, pestAccess: true }, '/c/check1']
+  ]) {
+    let values = [qr(label), qr('unrelated')];
+    const s = simulate({ ...options, forms: [post(field('note', '草稿'))], detect: () => values });
+    s.click(s.start);
+    await nextTurn();
+    assert.match(s.status.textContent, /一次只掃一張/);
+    for (const second of [qr(label), qr(pest), qr(scale), { format: 'code_128', rawValue: '12345' }]) {
+      values = [qr(label), second];
+      await s.step();
+      assert.match(s.status.textContent, /一次只掃一張/);
+      assert.equal(s.draft.hidden, true);
+      assert.equal(s.track.stopped, false);
+      assert.deepEqual([...s.destinations, ...s.pestPosts, ...s.scalePosts], []);
+    }
+    values = [qr(label)];
+    await s.step();
+    assert.equal(s.draft.hidden, false);
+    const caption = s.dialog.querySelector('[data-qr-discard] [data-i18n]');
+    assert.match(caption.textContent, label === pest ? /病媒檢查表/ : label === scale ? /磅秤借還/ : /巡檢點/);
+    s.click(s.keep);
+    assert.deepEqual([...s.destinations, ...s.pestPosts, ...s.scalePosts], []);
   }
 });
 
@@ -389,13 +510,18 @@ for (const interruption of ['new scan', 'background', 'pagehide']) {
 }
 
 test('opens only after user action, reads rear camera without audio, and navigates once', async () => {
-  const s = simulate({ detect: () => [qr(origin + '/c/aB0_-'), qr('/c/aB0_-')] });
+  let labels = [qr(origin + '/c/aB0_-'), qr('/c/aB0_-')];
+  const s = simulate({ detect: () => labels });
   assert.equal(s.start.hidden, false);
   assert.equal(s.constraints.length, 0);
   s.click(s.start);
   await nextTurn();
   assert.equal(s.constraints[0].video.facingMode.ideal, 'environment');
   assert.equal(s.constraints[0].audio, false);
+  assert.deepEqual(s.destinations, []);
+  assert.match(s.status.textContent, /一次只掃一張/);
+  labels = [labels[0]];
+  await s.step();
   assert.deepEqual(s.destinations, ['/c/aB0_-']);
   assert.equal(s.track.stopped, true);
   assert.equal(s.video.srcObject, null);
@@ -673,16 +799,21 @@ test('rejects untrusted, malformed, non-QR and ambiguous readings and keeps scan
     origin + ':8443/c/t', 'https://x@patrol.example.test/c/t', 'https://%70atrol.example.test/c/t', origin + '/a/../c/t', '/c/%61',
     '/c/../logout', '/c/t/confirm', '/c/t?next=abc', '/c/t#', ' /c/t', '/c/' + 'a'.repeat(101),
     origin + '\\c\\t', 'javascript:alert(0)', 'data:text/html,hello', '/C/t'];
-  const batches = [invalid.map(qr).concat([{ format: 'code_128', rawValue: '/c/bad' }]),
+  const batches = [...invalid.map(value => [qr(value)]), [{ format: 'code_128', rawValue: '/c/bad' }],
     [qr('/c/one'), qr('/c/two')], [qr('/c/' + 'x'.repeat(100))]];
   const s = simulate({ detect: () => batches.shift() });
   s.click(s.start);
   await nextTurn();
   assert.deepEqual(s.destinations, []);
   assert.match(s.status.textContent, /不是本站/);
+  for (let i = 0; i < invalid.length; i++) {
+    await s.step();
+    assert.deepEqual(s.destinations, []);
+    assert.match(s.status.textContent, /不是本站/);
+  }
   await s.step();
   assert.deepEqual(s.destinations, []);
-  assert.match(s.status.textContent, /多個巡檢點/);
+  assert.match(s.status.textContent, /一次只掃一張/);
   await s.step();
   assert.deepEqual(s.destinations, ['/c/' + 'x'.repeat(100)]);
 });
@@ -784,7 +915,7 @@ test('failed local decoder can be retried and loading after close cannot navigat
   assert.equal(loads, 2);
 });
 
-test('non-QR native detector falls back to bundled jsQR and decodes a real patrol QR', async () => {
+function patrolMatrix(moduleSize = 4) {
   // Actual QR matrix for /c/QR_42-X, error correction M, with a four-module quiet zone.
   const rows = [
     '111111100000001111111','100000101000101000001','101110100010001011101','101110100111101011101',
@@ -794,17 +925,44 @@ test('non-QR native detector falls back to bundled jsQR and decodes a real patro
     '101110101010111101100','101110100011011001010','101110101101001111101','100000100101110110010',
     '111111101001001011111'
   ];
-  const size = (rows.length + 8) * 4;
+  const size = (rows.length + 8) * moduleSize;
   const pixels = new Uint8ClampedArray(size * size * 4).fill(255);
   for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
-    if (rows[Math.floor(y / 4) - 4]?.[Math.floor(x / 4) - 4] !== '1') continue;
+    if (rows[Math.floor(y / moduleSize) - 4]?.[Math.floor(x / moduleSize) - 4] !== '1') continue;
     const index = (y * size + x) * 4;
     pixels.fill(0, index, index + 3);
   }
+  return {size, pixels};
+}
+
+test('non-QR native detector falls back to bundled jsQR and decodes a real patrol QR', async () => {
+  const {size, pixels} = patrolMatrix();
   const s = simulate({ width: size, height: size, pixels, formats: ['code_128'],
     detect() { assert.fail('unsupported QR native detector was used'); } });
   s.click(s.start);
   await nextTurn();
   assert.equal(s.requests.length, 1);
+  assert.deepEqual(s.destinations, ['/c/QR_42-X']);
+});
+
+test('bundled jsQR detects two distinct prints of the same matrix in one frame', async () => {
+  // Different apparent sizes let jsQR locate the first code unambiguously.
+  const left = patrolMatrix(4), right = patrolMatrix(3);
+  const width = left.size + right.size, height = left.size;
+  const pixels = new Uint8ClampedArray(width * height * 4).fill(255);
+  for (const [matrix, x] of [[left, 0], [right, left.size]]) {
+    const stride = matrix.size * 4;
+    for (let y = 0; y < matrix.size; y++) {
+      pixels.set(matrix.pixels.subarray(y * stride, (y + 1) * stride), (y * width + x) * 4);
+    }
+  }
+  const s = simulate({width, height, pixels});
+  s.click(s.start);
+  await nextTurn();
+  assert.match(s.status.textContent, /一次只掃一張/);
+  assert.deepEqual(s.destinations, []);
+  assert.equal(s.track.stopped, false);
+  for (let y = 0; y < height; y++) pixels.fill(255, (y * width + left.size) * 4, (y + 1) * width * 4);
+  await s.step();
   assert.deepEqual(s.destinations, ['/c/QR_42-X']);
 });

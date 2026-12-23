@@ -1,0 +1,23 @@
+{
+  "重新登入": {"vi":"Đăng nhập lại","id":"Masuk kembali"},
+  "掃描過於頻繁，請在 {seconds} 秒後再試。": {
+    "vi": "Bạn đã quét quá nhanh. Vui lòng thử lại sau {seconds} giây.",
+    "id": "Anda memindai terlalu cepat. Coba lagi setelah {seconds} detik."
+  },
+  "請回到本站重新開啟表單後再送出。": {
+    "vi": "Vui lòng quay lại trang này và mở lại biểu mẫu trước khi gửi.",
+    "id": "Kembali ke situs ini dan buka kembali formulir sebelum mengirim."
+  },
+  "嘗試次數過多，請在 {seconds} 秒後再試。": {
+    "vi": "Bạn đã thử quá nhiều lần. Vui lòng thử lại sau {seconds} giây.",
+    "id": "Terlalu banyak percobaan. Coba lagi setelah {seconds} detik."
+  },
+  "目前可查閱資料。修改帳號或審核裝置前，請先重新登入管理員帳號。": {
+    "vi": "Bạn vẫn có thể xem dữ liệu. Hãy đăng nhập lại bằng tài khoản quản trị viên trước khi sửa tài khoản hoặc xét duyệt thiết bị.",
+    "id": "Anda tetap dapat melihat data. Masuk kembali sebagai administrator sebelum mengubah akun atau meninjau perangkat."
+  },
+  "本次變更未儲存。請重新登入管理員帳號，再確認並送出。": {
+    "vi": "Thay đổi chưa được lưu. Hãy đăng nhập lại bằng tài khoản quản trị viên, kiểm tra và gửi lại.",
+    "id": "Perubahan belum tersimpan. Masuk kembali sebagai administrator, periksa lalu kirim ulang."
+  }
+}

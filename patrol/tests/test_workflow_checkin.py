@@ -26,6 +26,8 @@ def team(app):
         c = app.test_client()
         with c.session_transaction() as sess:
             sess.update(user_id=u.id, auth_version=u.auth_version, csrf_token=f"local-test-session-{u.id}")
+            if role == "admin":
+                sess["admin_verified_at"] = patrol.now_utc().timestamp()
         c.set_cookie("patrol_device", token)
         members.append(c)
     urls = []

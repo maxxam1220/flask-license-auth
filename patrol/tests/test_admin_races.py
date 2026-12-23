@@ -86,6 +86,7 @@ def pg_admin_clients(application):
         with client.session_transaction() as session:
             session["user_id"], session["auth_version"] = user_id, 1
             session["csrf_token"] = f"synthetic-admin-login-{user_id}"
+            session["admin_verified_at"] = app_module.now_utc().timestamp()
         clients.append(client)
     return clients, ids
 

@@ -1,7 +1,9 @@
 """Exercise synchronization without sending test data to Google."""
 from threading import Event
+from types import SimpleNamespace
 from unittest.mock import Mock
 
+from flask import Flask
 import pytest
 from sqlalchemy import func, select
 
@@ -80,11 +82,47 @@ def test_parallel_deployments_publish_one_snapshot_at_a_time(postgres_app):
         client.sync.assert_called_once_with([])
 
 
+@pytest.mark.parametrize("environment,testing,enabled", [
+    (None, False, False), ("development", False, False), ("staging", False, False),
+    ("production", True, False), ("production", False, True),
+])
+def test_only_production_web_traffic_starts_sheet_worker(monkeypatch, environment, testing, enabled):
+    app = Flask(__name__)
+    app.testing = testing
+    if environment:
+        app.config["APP_ENV"] = environment
+    monkeypatch.setattr(sync, "os", SimpleNamespace(environ={
+        "PRODUCTION_SHEET_ID": "fixture-report",
+        "PRODUCTION_SHEETS_CLIENT_EMAIL": "publisher@example.invalid",
+        "PRODUCTION_SHEETS_CREDENTIALS_JSON": '{"client_email":"publisher@example.invalid"}',
+    }))
+    client, thread = Mock(), Mock()
+    thread.return_value.ident = None
+    monkeypatch.setattr(sync, "ProductionSheetClient", client)
+    monkeypatch.setattr(sync, "Thread", thread)
+    sync.configure_sheet_sync(app)
+    assert "/fixture-report/" in app.config["PRODUCTION_SHEET_URL"]
+    thread.return_value.start.assert_not_called()
+    app.test_client().get("/")
+    if enabled:
+        client.assert_called_once_with({"client_email": "publisher@example.invalid"}, "fixture-report", sheet_id=0)
+        thread.return_value.start.assert_called_once()
+        with app.app_context():
+            sync.notify_sheet_sync()
+        assert app.extensions["production_sheet_changed"].is_set()
+    else:
+        client.assert_not_called()
+        thread.assert_not_called()
+        assert "production_sheet_changed" not in app.extensions
+
+
 def test_bad_credentials_do_not_interrupt_patrol_or_leak_secrets(application, monkeypatch, caplog):
     application.testing = False
+    application.config["APP_ENV"] = "production"
     monkeypatch.setenv("PRODUCTION_SHEET_ID", "test")
     monkeypatch.setenv("PRODUCTION_SHEETS_CREDENTIALS_JSON", "private-token")
     sync.configure_sheet_sync(application)
     assert "production_sheet_changed" not in application.extensions
     assert application.test_client().get("/healthz").status_code == 200
+    assert "Production Sheets inactive" in caplog.text
     assert "private-token" not in caplog.text

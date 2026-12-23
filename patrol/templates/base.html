@@ -14,7 +14,7 @@
 {% set workspace_home_active = request.path == home_url if is_packaging_user else request.endpoint == ('pest.home' if is_quality_auditor else 'dashboard') %}
 {% set scales_page = is_packaging_user or (can_access_scales and request.blueprint == 'scales') %}
 {% set show_offline = not is_quality_auditor and not scales_page %}
-{% set scan_label = '掃描磅秤' if scales_page else '掃描病媒設備' if is_quality_auditor or request.blueprint == 'pest' else '掃描巡檢點' %}
+{% set scan_label = '掃描磅秤' if scales_page else '掃描現場標籤' if is_patrol_admin else '掃描病媒設備' if is_quality_auditor else '掃描巡檢點' %}
 {% set auditor_navigation = [
   ('pest.home', '病媒巡檢', 'circle-check', request.endpoint in ['pest.home', 'pest.check', 'pest.pending']),
   ('pest.history', '病媒檢查紀錄', 'list', request.endpoint == 'pest.history'),
@@ -80,6 +80,14 @@
 {% if config.get('DEMO_MODE') %}<div class="demo-banner">{{ t('本機示範環境') }}<span>{{ t('資料與正式系統分開儲存') }}</span></div>{% endif %}
 <main id="main" class="main-content" tabindex="-1">
 {% block flash_area %}{% include '_flashes.html' %}{% endblock %}
+{% if verify_before_write %}
+<div class="flash-stack"><div class="flash flash-warning" role="status">
+  {{ icon('shield') }}
+  <span>{{ t('目前可查閱資料。修改帳號或審核裝置前，請先重新登入管理員帳號。') }}
+    <a class="text-link" href="{{ url_for('login', next=request.path) }}">{{ t('重新登入') }}</a>
+  </span>
+</div></div>
+{% endif %}
 {% block content %}{% endblock %}
 <footer class="page-footer"><span>{{ t('巡點 · 廠區巡檢系統') }}</span><span>{{ t('時間以台灣時間顯示') }}</span></footer>
 </main></div>
@@ -104,7 +112,8 @@
 </form>
 {% endif %}
 {{ scanner_dialog(current_user.role == 'executor', pest_only=is_quality_auditor or request.blueprint == 'pest', scales_only=scales_page) }}
-<script defer src="{{ url_for('static', filename='patrol-scanner.js', v='scales-1' if can_access_scales else 'pest-scan-2' if can_access_pest else none) }}"></script>
+<script defer src="{{ url_for('static', filename='qr-frame.js') }}"></script>
+<script defer src="{{ url_for('static', filename='patrol-scanner.js', v='guard-1') }}"></script>
 {% endif %}
 <dialog id="confirm-dialog" class="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-message">
   <span class="confirm-dialog-icon">{{ icon('shield') }}</span>

@@ -67,7 +67,9 @@ def configure_sheet_sync(app):
     if not re.fullmatch(r"[A-Za-z0-9_-]+", spreadsheet_id):
         return
     app.config["PRODUCTION_SHEET_URL"] = f"https://docs.google.com/spreadsheets/d/{spreadsheet_id}/edit?gid=0#gid=0"
-    if app.testing:
+    # Keep the configured admin link for previews, but never publish a local
+    # or staging database to the company workbook, even with credentials set.
+    if app.testing or app.config.get("APP_ENV") != "production":
         return
     raw = os.environ.get("PRODUCTION_SHEETS_CREDENTIALS_JSON", "")
     if not raw:

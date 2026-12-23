@@ -1,7 +1,10 @@
 // Run with node --test tests/test_production_scanner.test.cjs. No network or physical camera.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const source = require('node:fs').readFileSync(require('node:path').join(__dirname, '../static/production-scan.js'), 'utf8');
+const fs = require('node:fs');
+const path = require('node:path');
+const source = ['qr-frame.js', 'production-scan.js'].map(name =>
+  fs.readFileSync(path.join(__dirname, '../static', name), 'utf8')).join('\n');
 const vm = require('node:vm');
 const nextTurn = () => new Promise(resolve => setImmediate(resolve));
 const element = props => Object.assign(new EventTarget(), props);
@@ -27,7 +30,10 @@ function simulate({ rejected = false, acquire, initial = '0' } = {}) {
   const document = element({
     forms: [{ method: 'post', elements: [field] }], hidden: false, getElementById: () => dialog,
     querySelectorAll: () => [start],
-    createElement: () => ({ getContext: () => ({ drawImage() {}, getImageData: () => ({ data: [] }) }) })
+    createElement: () => ({ getContext: () => ({
+      drawImage() {}, getImageData: () => ({ data: [] }),
+      beginPath() {}, moveTo() {}, lineTo() {}, closePath() {}, fill() {}
+    }) })
   });
   const navigated = [], prompts = [], frames = [];
   const window = element({
@@ -39,14 +45,37 @@ function simulate({ rejected = false, acquire, initial = '0' } = {}) {
     location: { origin: 'https://example.test', assign: path => navigated.push(path) },
     setTimeout(fn) { timers.add(fn); return fn; }, clearTimeout(fn) { timers.delete(fn); }
   });
-  function frame(data) {
-    frames.push({ data });
+  function frame(data, second) {
+    const location = {
+      topLeftCorner: {x:1, y:1}, topRightCorner: {x:20, y:1},
+      bottomRightCorner: {x:20, y:20}, bottomLeftCorner: {x:1, y:20}
+    };
+    frames.push({ data, location }, second === undefined ? null : { data: second });
     const [read] = timers;
     timers.delete(read);
     read();
   }
   return { stream, start, close, retry, status, document, link, video, dialog, timers, field, navigated, prompts, frame };
 }
+
+test('a second label blocks manufacturing navigation and draft prompts until only one remains', async () => {
+  const s = simulate();
+  click(s.start);
+  await nextTurn();
+  s.field.value = '23';
+  for (const other of ['/production/', '/production/j/Other', job, 'unrelated']) {
+    s.frame(job, other);
+    assert.match(s.status.textContent, /一次只掃一張.*nhiều nhãn/);
+    assert.equal(s.dialog.open, true);
+    assert.equal(s.stream.track.stopped, false);
+    assert.deepEqual(s.prompts, []);
+    assert.deepEqual(s.navigated, []);
+  }
+  s.field.value = '0';
+  s.frame(job);
+  assert.deepEqual(s.navigated, [job]);
+  assert.equal(s.stream.track.stopped, true);
+});
 
 test('a rejected POST protects its restored quantities even without another keystroke', async () => {
   const s = simulate({ rejected: true, initial: '43' });

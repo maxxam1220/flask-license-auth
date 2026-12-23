@@ -8,6 +8,7 @@
   const retry = dialog.querySelector('[data-scan-retry]');
   const jobPrefix = dialog.dataset.job.split('QR_TOKEN')[0];
   const wrongCode = '請掃描本站的製造報工 QR Code。(Vui lòng quét mã QR báo công sản xuất của trang web này.)';
+  const multipleCodes = '畫面中有多張標籤，請靠近目標，一次只掃一張。(Có nhiều nhãn trong khung hình. Hãy đưa camera lại gần và chỉ quét một nhãn mỗi lần.)';
   let decoderPromise;
   let stream;
   let timer;
@@ -116,23 +117,17 @@
     try {
       const decode = await loadDecoder();
       if (!active()) return;
-      const canvas = document.createElement('canvas');
-      const context = canvas.getContext('2d', { willReadFrequently: true });
-      if (!context) throw new Error('canvas');
+      const readFrame = window.createQRFrameReader(video, decode);
       status.replaceChildren(...scanPrompt);
       function read() {
         if (!active()) return;
         try {
           if (video.readyState >= 2 && video.videoWidth && video.videoHeight) {
-            const scale = Math.min(1, 960 / Math.max(video.videoWidth, video.videoHeight));
-            const width = Math.max(1, Math.round(video.videoWidth * scale));
-            const height = Math.max(1, Math.round(video.videoHeight * scale));
-            if (canvas.width !== width) canvas.width = width;
-            if (canvas.height !== height) canvas.height = height;
-            context.drawImage(video, 0, 0, width, height);
-            const result = decode(context.getImageData(0, 0, width, height).data, width, height);
-            if (result) {
-              const path = destination(result.data);
+            const labels = readFrame();
+            if (labels.length > 1) {
+              if (status.textContent !== multipleCodes) status.textContent = multipleCodes;
+            } else if (labels.length === 1) {
+              const path = destination(labels[0]);
               if (path) {
                 dismiss();
                 if (mayLeave()) location.assign(path);

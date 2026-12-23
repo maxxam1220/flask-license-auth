@@ -8,7 +8,9 @@
   const pestPage = pestOnly || document.body.getAttribute('data-pest-page') !== null;
   const scalesPage = document.body.getAttribute('data-scales-only') !== null ||
     document.body.getAttribute('data-scales-page') !== null;
-  const equipmentPage = pestPage || scalesPage;
+  const pestAccess = document.body.getAttribute('data-pest-access') !== null;
+  const scalesAccess = document.body.getAttribute('data-scales-access') !== null;
+  const sharedAccess = pestAccess && scalesAccess && !pestOnly && !scalesPage;
 
   const video = dialog.querySelector('[data-qr-video]');
   const status = dialog.querySelector('[data-qr-status-zh]') || dialog.querySelector('[data-qr-status]');
@@ -95,16 +97,22 @@
     }
   }
 
-  function confirmationPath(value) {
+  function caption(selector, source) {
+    const span = dialog.querySelector(selector);
+    if (!span) return;
+    span.setAttribute('data-i18n', source);
+    span.textContent = t(source);
+  }
+
+  function confirmationPath(value, topEntry) {
     // Check the original text before URL resolution can normalize dot segments or escapes.
     if (typeof value !== 'string') return null;
     // A scale tag is an opaque label, never a navigation destination.
-    if (document.body.getAttribute('data-scales-access') !== null &&
-        ['header', 'desktop'].includes(opener?.getAttribute('data-qr-entry')) &&
+    if (topEntry && scalesAccess &&
         /^\/scales\/tag\/[a-zA-Z0-9_-]{32}$/.test(value)) return value;
     if (scalesPage) return null;
     const patrol = !pestOnly && /^(?:https?:\/\/[A-Za-z0-9.:\[\]-]+)?\/c\/[A-Za-z0-9_-]{1,100}$/.test(value);
-    const pest = document.body.getAttribute('data-pest-access') !== null &&
+    const pest = topEntry && pestAccess &&
       /^(?:https?:\/\/[A-Za-z0-9.:\[\]-]+)?\/pest\/check\/(box|lamp|bait)\/(B1F|[1-4]F|4MF)-\d{2}$/.test(value);
     if (!patrol && !pest) return null;
     try {
@@ -133,21 +141,7 @@
   }
 
   async function canvasReader() {
-    const decode = await loadJsQR();
-    const canvas = document.createElement('canvas');
-    const context = canvas.getContext('2d', { willReadFrequently: true });
-    if (!context) throw new Error('canvas');
-    return () => {
-      const scale = Math.min(1, 960 / Math.max(video.videoWidth, video.videoHeight));
-      const width = Math.max(1, Math.round(video.videoWidth * scale));
-      const height = Math.max(1, Math.round(video.videoHeight * scale));
-      if (canvas.width !== width) canvas.width = width;
-      if (canvas.height !== height) canvas.height = height;
-      context.drawImage(video, 0, 0, width, height);
-      const pixels = context.getImageData(0, 0, width, height);
-      const result = decode(pixels.data, width, height);
-      return result ? [result.data] : [];
-    };
+    return window.createQRFrameReader(video, await loadJsQR());
   }
 
   async function nativeDetector() {
@@ -290,6 +284,15 @@
     stopCamera();
     clearDestination();
     const run = generation;
+    const topEntry = ['header', 'desktop'].includes(opener?.getAttribute('data-qr-entry'));
+    const shared = sharedAccess && topEntry;
+    const equipmentPage = pestPage || scalesPage || shared;
+    if (sharedAccess) {
+      // The same dialog is also opened by the patrol-only dashboard and NEXT buttons.
+      caption('#patrol-scanner-title [data-i18n]', shared ? '掃描現場標籤' : '掃描巡檢點');
+      caption('#patrol-scanner-help [data-i18n]', shared ? '可掃描巡檢點、病媒設備或磅秤。' : '將鏡頭對準現場 QR Code。掃描成功後，請在確認頁核對點位並打卡。');
+      caption('.scanner-fallback [data-i18n]', shared ? '手機內建相機只適用於巡檢點。設備請用上方 SCAN。' : '也可關閉此視窗，改用手機內建相機掃描標籤。');
+    }
     openDialog();
     retry.hidden = true;
     if (document.querySelector('form[data-submitting="true"]')) {
@@ -331,7 +334,7 @@
     let detector = await nativeDetector();
     if (!active(run)) return;
     let fallback;
-    message(scalesPage ? '請對準一張磅秤 QR 標籤，核對編號後再借用或歸還。' : pestPage ? '請對準病媒設備 QR Code，掃描後填寫檢查表。' : '請對準一張巡檢點 QR Code，掃到後會開啟打卡確認頁。', 'Point the camera at one QR code.');
+    message(shared ? '請讓畫面中只出現一張 QR 標籤。' : scalesPage ? '請對準一張磅秤 QR 標籤，核對編號後再借用或歸還。' : pestPage ? '請對準病媒設備 QR Code，掃描後填寫檢查表。' : '請對準一張巡檢點 QR Code，掃到後會開啟打卡確認頁。', 'Point the camera at one QR code.');
     async function scan() {
       if (!active(run)) return;
       try {
@@ -340,7 +343,7 @@
           if (detector) {
             try {
               const codes = await detector.detect(video);
-              values = codes.filter(code => code.format === 'qr_code').map(code => code.rawValue);
+              values = codes.map(code => code.format === 'qr_code' ? code.rawValue : null);
             } catch {
               detector = null;
             }
@@ -351,15 +354,10 @@
             if (!active(run)) return;
             values = fallback();
           }
-          const paths = new Set(values.map(confirmationPath).filter(Boolean));
-          if (values.length > 1 && (scalesPage || [...paths].some(path => path.startsWith('/scales/')))) {
-            paths.clear();
-            message('畫面中有多張設備標籤，請一次掃描一張。', 'Scan one QR code at a time.');
-            if (active(run)) timer = setTimeout(scan, 200);
-            return;
-          }
-          if (paths.size === 1) {
-            const [path] = paths;
+          // Count labels before validation, even if the codes are identical
+          // or only one belongs to this workspace.
+          const path = values.length === 1 && confirmationPath(values[0], topEntry);
+          if (path) {
             if (hasDraft()) {
               stopCamera();
               if (draftActions && keep && discard) {
@@ -372,6 +370,8 @@
                   message(path.startsWith('/pest/') ? '已開啟這份設備檢查表，請返回繼續填寫。' : '這是正在填寫的同一個點位，請返回表單繼續打卡。', 'This point is already open. Keep editing to finish your check-in.');
                 } else {
                   pendingPath = path;
+                  caption('[data-qr-discard] [data-i18n]', path.startsWith('/scales/') ? '放棄內容並前往磅秤借還' :
+                    path.startsWith('/pest/') ? '放棄內容並前往病媒檢查表' : '放棄內容並前往巡檢點');
                   message(path.startsWith('/scales/') ? '已掃到磅秤。繼續會放棄尚未儲存的變更。' : path.startsWith('/pest/') ? '已掃到病媒設備。前往新設備會放棄目前尚未送出的內容。' : '已掃到巡檢點。目前頁面有尚未送出的內容，前往巡檢點會放棄這些內容。',
                     'Leave this page and discard your changes?');
                 }
@@ -385,8 +385,16 @@
             await navigateToPoint(path);
             return;
           }
-          if (paths.size > 1) message(pestOnly ? '畫面中有多張設備標籤，請一次掃描一張。' : '畫面中有多個巡檢點。請靠近要打卡的點位，一次只掃一張。', 'Scan one QR code at a time.');
-          else if (values.length) message(scalesPage ? '請掃描本站的磅秤 QR Code。' : pestOnly ? '請掃描本站的病媒設備 QR Code。' : '這張 QR Code 不是本站的巡檢點，請對準現場的巡檢點 QR Code。', 'Wrong QR code. Scan a patrol point.');
+          if (values.length > 1) {
+            message('畫面中有多張標籤，請靠近目標，一次只掃一張。', 'Scan one QR code at a time.');
+          } else if (values.length) {
+            const hint = shared ? '請掃描本站的巡檢點、病媒設備或磅秤標籤。' :
+              sharedAccess ? '此處僅能掃描巡檢點。病媒設備與磅秤請用上方 SCAN。' :
+              scalesPage ? '請掃描本站的磅秤 QR Code。' :
+              pestOnly ? '請掃描本站的病媒設備 QR Code。' :
+              '這張 QR Code 不是本站的巡檢點，請對準現場的巡檢點 QR Code。';
+            message(hint, 'Wrong QR code. Scan a patrol point.');
+          }
         }
       } catch {
         failed(run, equipmentPage ? '無法讀取相機畫面，請重新開啟相機。' : '無法讀取相機畫面。請重試，或用手機內建相機掃描巡檢點 QR Code。', 'Cannot read the camera. Tap Retry.');

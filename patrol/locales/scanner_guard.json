@@ -1,0 +1,38 @@
+{
+  "掃描現場標籤": {
+    "vi": "Quét nhãn tại chỗ",
+    "id": "Pindai label di lokasi"
+  },
+  "可掃描巡檢點、病媒設備或磅秤。": {
+    "vi": "Bạn có thể quét mã tại điểm kiểm tra, trên thiết bị kiểm soát sinh vật gây hại hoặc trên cân.",
+    "id": "Anda dapat memindai kode di titik inspeksi, pada alat pengendali hama, atau pada timbangan."
+  },
+  "手機內建相機只適用於巡檢點。設備請用上方 SCAN。": {
+    "vi": "Camera mặc định của điện thoại chỉ dùng cho điểm kiểm tra. Với thiết bị, hãy nhấn SCAN ở trên.",
+    "id": "Kamera bawaan ponsel hanya untuk titik inspeksi. Untuk memindai alat, ketuk SCAN di atas."
+  },
+  "請讓畫面中只出現一張 QR 標籤。": {
+    "vi": "Chỉ để một nhãn QR trong khung hình.",
+    "id": "Pastikan hanya satu label QR terlihat di layar."
+  },
+  "放棄內容並前往磅秤借還": {
+    "vi": "Bỏ nội dung và mở trang mượn, trả cân",
+    "id": "Buang isian dan buka halaman pinjam atau kembali timbangan"
+  },
+  "放棄內容並前往病媒檢查表": {
+    "vi": "Bỏ nội dung và mở phiếu kiểm tra sinh vật gây hại",
+    "id": "Buang isian dan buka formulir pemeriksaan hama"
+  },
+  "畫面中有多張標籤，請靠近目標，一次只掃一張。": {
+    "vi": "Có nhiều nhãn trong khung hình. Hãy đưa camera lại gần và chỉ quét một nhãn mỗi lần.",
+    "id": "Ada beberapa label di layar. Dekatkan kamera ke label yang dituju dan pindai satu per satu."
+  },
+  "請掃描本站的巡檢點、病媒設備或磅秤標籤。": {
+    "vi": "Vui lòng quét nhãn của điểm kiểm tra, thiết bị kiểm soát sinh vật gây hại hoặc cân thuộc hệ thống này.",
+    "id": "Pindai label titik inspeksi, alat pengendali hama, atau timbangan dari sistem ini."
+  },
+  "此處僅能掃描巡檢點。病媒設備與磅秤請用上方 SCAN。": {
+    "vi": "Ở đây chỉ quét được điểm kiểm tra. Để quét thiết bị kiểm soát sinh vật gây hại hoặc cân, hãy nhấn SCAN ở trên.",
+    "id": "Di sini hanya titik inspeksi yang dapat dipindai. Untuk alat pengendali hama dan timbangan, ketuk SCAN di atas."
+  }
+}

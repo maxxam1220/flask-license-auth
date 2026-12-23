@@ -12,7 +12,7 @@ const audioPaths = ['zh-Hant', 'id', 'vi'].flatMap(locale => kinds.map(kind => a
 const audioBytes = new Uint8Array([73, 68, 51, 3, 0, 0, 0, 0, 0, 0, 255, 251, 144, 0, 17, 32, 48, 64, 80, 96]);
 const manifest = { version: 'patrol-v1', revision: 'natural-female-1', files: audioPaths.map(path => ({ path, locale: path.split('/').at(-2), kind: path.split('/').at(-1).slice(0, -4),
   bytes: audioBytes.byteLength, sha256: createHash('sha256').update(audioBytes).digest('hex') })) };
-const required = ['/offline', '/static/app.css', '/static/offline.css', '/static/checklist.css', '/static/executor-locale.css', '/static/i18n.js', '/static/offline.js', '/static/offline-update.js', '/static/patrol-scanner.js', '/static/patrol-voice.js', '/static/patrol-voice.css', '/static/vendor/jsqr-1.4.0.js', '/static/logo.ico', audioRoot + 'manifest.json', ...audioPaths];
+const required = ['/offline', '/static/app.css', '/static/offline.css', '/static/checklist.css', '/static/executor-locale.css', '/static/i18n.js', '/static/offline.js', '/static/offline-update.js', '/static/qr-frame.js', '/static/patrol-scanner.js', '/static/patrol-voice.js', '/static/patrol-voice.css', '/static/vendor/jsqr-1.4.0.js', '/static/logo.ico', audioRoot + 'manifest.json', ...audioPaths];
 // Resolve the real template's public asset attributes instead of maintaining a
 // second list of URLs that could silently diverge from the deployed page.
 function offlineTemplate() {
@@ -152,6 +152,9 @@ test('readiness requires every cached asset; activation deletes only old patrol 
 test('versioned checklist script reads the current cached asset offline without widening the allowlist', async () => {
   const w = worker(); await w.lifecycle('install'); w.self.navigator.onLine = false;
   const before = w.requests.length;
+  assert.equal(await (await w.fetchPage('/static/qr-frame.js', { mode: 'cors' })).text(), 'asset');
+  assert.equal(await (await w.fetchPage('/static/patrol-scanner.js?v=guard-1', { mode: 'cors' })).text(), 'asset');
+  assert.equal(await w.fetchPage('/static/patrol-scanner.js?v=guard-1&extra=1', { mode: 'cors' }), null);
   assert.equal(await (await w.fetchPage('/static/offline.js?v=checklist-1', { mode: 'cors' })).text(), 'asset');
   assert.equal(await (await w.fetchPage('/static/offline.js?v=checklist-2', { mode: 'cors' })).text(), 'asset');
   assert.equal(await (await w.fetchPage('/static/offline.js?v=ios-audio-1', { mode: 'cors' })).text(), 'asset');

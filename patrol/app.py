@@ -31,11 +31,12 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 from account_roles import (ACCOUNT_CHOICES, ACCOUNT_ROLE_LABELS, account_role_choice,
                            can_access_scales, can_view_scale_status, is_packaging_user,
                            is_production_worker, is_quality_auditor, role_label)
+from auth_limits import ScanWindow, login_limits, password_limits, record_failure, retry_after
 from checklist_catalog import checklist_for_point, checklist_revision, validate_checklist
 from checklist_records import checklist_snapshot, encode_checklist, checklist_text
 from i18n import client_catalog, get_locale, point_name as localized_point_name, t
 
-from models import AuditLog, DeviceBinding, Inspection, InspectionIssue, InspectionPhoto, IssueEvent, IssueEventPhoto, LoginAttempt, LoginEvent, PatrolExecution, Point, PointSchedule, RevokedSession, User, db
+from models import AuditLog, DeviceBinding, Inspection, InspectionIssue, InspectionPhoto, IssueEvent, IssueEventPhoto, LoginEvent, PatrolExecution, Point, PointSchedule, RevokedSession, User, db
 from login_client import classify_login_client
 from login_history import login_records_page
 from general_workflow import (EXECUTION_STATUS_LABELS, execution_deadline, execution_in_slot, execution_review_status,
@@ -72,6 +73,11 @@ PASSWORD_MIN_LENGTH = 6
 PASSWORD_MAX_LENGTH = 256
 UI_LANGUAGES = {"zh-Hant": "繁體中文", "id": "Bahasa Indonesia（印尼文）", "vi": "Tiếng Việt（越南文）"}
 ISSUE_EXPORT_SLOT = threading.BoundedSemaphore(1)
+ADMIN_VERIFICATION_AGE = timedelta(hours=12)
+ADMIN_ACCOUNT_WRITES = frozenset({"create_user", "update_user", "reset_password",
+                                  "approve_device", "reject_device", "revoke_device"})
+SMALL_FORMS = ADMIN_ACCOUNT_WRITES | {"login", "production_login", "change_password",
+                                     "production_change_password", "scales.scan", "scales.action", "pest.scan"}
 
 
 def flash(message, category="message"):
@@ -317,8 +323,8 @@ def create_app(config=None):
         parsed_base = urlsplit(app.config["PUBLIC_BASE_URL"])
         if parsed_base.scheme != "https" or not parsed_base.hostname or parsed_base.username or parsed_base.query or parsed_base.fragment or parsed_base.path not in ("", "/"):
             raise RuntimeError("Production PUBLIC_BASE_URL must be the HTTPS site origin.")
-        if app.config["DEMO_MODE"] or not app.config["COOKIE_SECURE"]:
-            raise RuntimeError("Production cannot enable demo mode or insecure cookies.")
+        if app.config["DEMO_MODE"] or not app.config["COOKIE_SECURE"] or not app.config["CSRF_ENABLED"]:
+            raise RuntimeError("Production requires CSRF, secure cookies and demo mode off.")
         app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1)
     db.init_app(app)
     register_safety_leave(app, now_utc=lambda: now_utc())
@@ -329,6 +335,7 @@ def create_app(config=None):
     configure_pest_sync(app)
     app.register_blueprint(scales_bp)
     app.extensions["scales_now_utc"] = lambda: now_utc()
+    app.extensions["scan_window"] = ScanWindow()
     configure_scale_sync(app)
 
     def in_production_site():
@@ -509,6 +516,20 @@ def create_app(config=None):
     def load_user_and_protect():
         g.user = None
         g.patrol_voice_result = None
+        if request.method in ("POST", "PUT", "PATCH", "DELETE"):
+            # Bound these small forms before parsing. Photo uploads and offline
+            # receipts have their own, much larger, limits.
+            if request.endpoint in SMALL_FORMS:
+                request.max_content_length = min(request.max_content_length or 32768, 32768)
+                request.max_form_parts = min(request.max_form_parts or 32, 32)
+                if request.content_length and request.content_length > request.max_content_length:
+                    abort(413)
+            # Forms and offline sync are served from this origin. Older mobile
+            # clients without Fetch Metadata still need a valid session CSRF token.
+            origin = request.headers.get("Origin")
+            if (request.headers.get("Sec-Fetch-Site") in ("cross-site", "same-site")
+                    or (origin is not None and origin.lower() != request.host_url.rstrip("/").lower())):
+                abort(403, description="請回到本站重新開啟表單後再送出。")
         # Activate a scheduled frequency before any page or submission can use
         # the prior day's current rule. This transaction precedes user work.
         if (not in_production_site() and request.blueprint != scales_bp.name
@@ -586,8 +607,9 @@ def create_app(config=None):
                 return redirect(url_for(account_endpoint("login"), next=safe_next(destination)))
         if request.method in ("POST", "PUT", "PATCH", "DELETE") and app.config["CSRF_ENABLED"]:
             expected = session.get("csrf_token", "")
-            received = request.form.get("csrf_token") or request.headers.get("X-CSRF-Token", "")
-            if not expected or not received or not received.isascii() or not hmac.compare_digest(expected, received):
+            tokens = request.form.getlist("csrf_token") + request.headers.getlist("X-CSRF-Token")
+            if (not expected or len(tokens) != 1 or not tokens[0].isascii()
+                    or not hmac.compare_digest(expected, tokens[0])):
                 if request.endpoint in ("login", "production_login") and request.method == "POST" and not g.user:
                     flash("登入表單已過期，請重新輸入密碼後再登入。", "error")
                     return render_template("login.html", next=safe_next(request.form.get("next") or request.args.get("next"))), 400
@@ -599,10 +621,22 @@ def create_app(config=None):
                 session["after_password"] = safe_next(request.full_path.rstrip("?"))
             return redirect(url_for(account_endpoint("change_password"), next=safe_next(session.get("after_password"))))
 
+        # Limit only opening a point/job or starting an equipment scan. Do not
+        # interrupt confirmations, offline uploads, receipts or dashboard refresh.
+        if g.user and ((request.method == "GET" and request.endpoint in ("checkin", "production.job"))
+                       or (request.method == "POST" and request.endpoint in ("scales.scan", "pest.scan"))):
+            wait = app.extensions["scan_window"].admit(g.user.id)
+            if wait:
+                app.logger.warning("scan_throttled endpoint=%s", request.endpoint)
+                abort(429, retry_after=wait, description=t("掃描過於頻繁，請在 {seconds} 秒後再試。", seconds=wait))
+
     @app.after_request
     def secure_response(response):
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
+        response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
+        response.headers["X-Robots-Tag"] = "noindex, nofollow, noarchive"
         response.headers["Referrer-Policy"] = "same-origin"
         response.headers["Content-Security-Policy"] = "default-src 'self'; img-src 'self' data: blob:; style-src 'self'; script-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
         can_scan = g.get("patrol_scanner_page", False)
@@ -662,8 +696,17 @@ def create_app(config=None):
         def wrapped(*args, **kwargs):
             if g.user.role != "admin":
                 abort(403, description="此功能僅限系統管理員使用。")
+            if request.endpoint in ADMIN_ACCOUNT_WRITES and not recent_admin_verification():
+                # Do not save or replay form contents (especially passwords).
+                flash("本次變更未儲存。請重新登入管理員帳號，再確認並送出。", "warning")
+                return redirect(url_for("login", next=protected_post_destination()), code=303)
             return fn(*args, **kwargs)
         return wrapped
+
+    def recent_admin_verification():
+        stamp = session.get("admin_verified_at")
+        return (isinstance(stamp, (float, int)) and
+                0 <= now_utc().timestamp() - stamp < ADMIN_VERIFICATION_AGE.total_seconds())
 
     def audit(action, target="", detail=""):
         db.session.add(AuditLog(actor_id=g.user.id if g.get("user") else None, action=action, target=str(target), detail=detail))
@@ -943,6 +986,13 @@ def create_app(config=None):
     def index():
         return redirect(home_url() if g.user else url_for("login"))
 
+    def check_password_limit(limits):
+        wait = retry_after(limits, naive_utc())
+        if wait:
+            app.logger.warning("password_check_throttled endpoint=%s", request.endpoint)
+            abort(429, retry_after=wait, description=t(
+                "嘗試次數過多，請在 {seconds} 秒後再試。", seconds=wait))
+
     @app.route("/login", methods=["GET", "POST"])
     @app.route("/production/login", methods=["GET", "POST"], endpoint="production_login")
     def login():
@@ -951,17 +1001,13 @@ def create_app(config=None):
             return redirect(safe_next(request.args.get("next"), g.user))
         if request.method == "POST":
             username = request.form.get("username", "").strip().lower()
-            # Scope the limit to the account and source, so a shared factory
-            # connection does not lock out all employees after one user's errors.
-            attempt_key = hashlib.sha256((username + "|" + (request.remote_addr or "unknown")).encode()).hexdigest()
-            cutoff = naive_utc() - timedelta(minutes=15)
-            attempts = db.session.scalar(select(db.func.count(LoginAttempt.id)).where(LoginAttempt.key == attempt_key, LoginAttempt.created_at >= cutoff))
-            if attempts >= 15:
-                abort(429, description="登入嘗試過多，請於 15 分鐘後再試。")
+            limits = login_limits(username, request.remote_addr)
+            check_password_limit(limits)
             user = db.session.scalar(select(User).where(User.username == username)) if re.fullmatch(r"[a-z0-9_.-]{3,80}", username) else None
-            if not user or not user.active or not user.check_password(request.form.get("password", "")):
-                db.session.execute(db.delete(LoginAttempt).where(LoginAttempt.created_at < cutoff))
-                db.session.add(LoginAttempt(key=attempt_key, created_at=naive_utc()))
+            password = request.form.get("password", "")
+            if (not user or not user.active or len(password) > PASSWORD_MAX_LENGTH
+                    or not user.check_password(password)):
+                record_failure(limits, naive_utc())
                 db.session.commit()
                 flash("帳號或密碼不正確，或帳號已停用。", "error")
             else:
@@ -987,6 +1033,8 @@ def create_app(config=None):
                     return redirect(url_for(account_endpoint("login", user), next=next_url))
                 session["user_id"] = user_id
                 session["auth_version"] = version
+                if user.role == "admin":
+                    session["admin_verified_at"] = now_utc().timestamp()
                 session["sid"] = secrets.token_urlsafe(32)
                 session.permanent = True
                 session["csrf_token"] = secrets.token_urlsafe(32)
@@ -1034,8 +1082,13 @@ def create_app(config=None):
         destination = safe_next(request.form.get("next") or request.args.get("next") or session.get("after_password"))
         if request.method == "POST":
             lock_current_user(allow_password_change=True)
+            limits = password_limits(g.user.id)
+            check_password_limit(limits)
             password = request.form.get("new_password", "")
-            if not g.user.check_password(request.form.get("current_password", "")):
+            current = request.form.get("current_password", "")
+            if len(current) > PASSWORD_MAX_LENGTH or not g.user.check_password(current):
+                record_failure(limits, naive_utc())
+                db.session.commit()
                 flash("目前密碼不正確。", "error")
             elif not PASSWORD_MIN_LENGTH <= len(password) <= PASSWORD_MAX_LENGTH:
                 flash(t("新密碼請使用 {minimum} 至 {maximum} 個字元。", minimum=PASSWORD_MIN_LENGTH, maximum=PASSWORD_MAX_LENGTH), "error")
@@ -1054,6 +1107,10 @@ def create_app(config=None):
                 db.session.commit()
                 session.pop("after_password", None)
                 session["auth_version"] = changed_version
+                if g.user.role == "admin":
+                    session["admin_verified_at"] = now_utc().timestamp()
+                session.pop("pest_scan", None)
+                session.pop("scale_scan", None)
                 session["sid"] = signed_session_nonce()
                 session["csrf_token"] = secrets.token_urlsafe(32)
                 flash("密碼已更新。", "success")
@@ -2121,7 +2178,8 @@ def create_app(config=None):
     def admin_devices():
         bindings = db.session.scalars(select(DeviceBinding).options(selectinload(DeviceBinding.user)).order_by(db.case((DeviceBinding.status == "pending", 0), else_=1), DeviceBinding.created_at.desc())).all()
         approved = {row.user_id: row for row in bindings if row.status == "approved"}
-        return render_template("admin_devices.html", bindings=bindings, approved_devices=approved)
+        return render_template("admin_devices.html", bindings=bindings, approved_devices=approved,
+                               verify_before_write=not recent_admin_verification())
 
     def device_review_conflict(message):
         db.session.rollback()
@@ -2910,7 +2968,8 @@ def create_app(config=None):
     @app.get("/admin/users")
     @admin_required
     def users():
-        return render_template("users.html", users=db.session.scalars(select(User).order_by(User.id)).all())
+        return render_template("users.html", users=db.session.scalars(select(User).order_by(User.id)).all(),
+                               verify_before_write=not recent_admin_verification())
 
     def submitted_role():
         selections = request.form.getlist("role")
