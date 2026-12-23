@@ -35,7 +35,11 @@ def test_dashboard_three_day_tabs_and_period_navigation(application, three_day_t
     assert context["view"] == "three_day"
     assert context["totals"] == {"total": 3, "done": 0, "pending": 3}
     nav = re.search(r'<div class="segmented".*?</div>', response.text, re.S).group()
-    assert re.findall(r'>([^<>]+)</a>', nav) == ["每日巡檢", "3日巡檢", "每週巡檢"]
+    # The old three-day URL still navigates by three days. Primary tabs
+    # now show the active weekday schedules only.
+    assert re.findall(r'>([^<>]+)</a>', nav) == ["每日巡檢", "週三巡檢", "週五巡檢", "每週一、三、五", "每週二、四、六"]
+    assert 'aria-current="page"' not in nav
+    assert len(re.findall(r'data-period-step="(?:prev|next)"[^>]+href="[^"]*view=three_day', response.text)) == 2
     assert "view=monthly" not in nav
     assert "11/10" in response.text and "11/12" in response.text
     assert 'aria-label="前3日"' in response.text and 'aria-label="後3日"' in response.text

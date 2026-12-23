@@ -19,9 +19,10 @@ from models import (AuditLog, Inspection, InspectionIssue, InspectionPhoto, Issu
 from safety_leave import SafetyLeaveExclusion
 from production_models import ProductionJob, ProductionRun
 from pest_models import PestPhoto, PestRecord
+from scale_models import Scale, ScaleEvent, seed_scales
 
 
-LATEST_VERSION = 24
+LATEST_VERSION = 25
 MIGRATION_LOCK_ID = 714032610302
 BASE_TABLES = frozenset({
     "patrol_users", "patrol_points", "patrol_point_schedules",
@@ -163,9 +164,16 @@ def _upgrade_locked(connection) -> int:
             jobs, runs = ProductionJob.__table__, ProductionRun.__table__
             _add_missing_columns(connection, jobs.name, [jobs.c.kind])
             _add_missing_columns(connection, runs.name, [runs.c.kind, runs.c.loss_rate])
+        if current < 25:
+            Scale.__table__.create(connection, checkfirst=True)
+            ScaleEvent.__table__.create(connection, checkfirst=True)
 
     version_table.create(connection, checkfirst=True)
     _validate_current(connection)
+    # Only a newly created register receives default equipment. Existing
+    # installations (including an intentionally empty register) are preserved.
+    if Scale.__tablename__ not in tables:
+        seed_scales(connection)
     if current < LATEST_VERSION:
         connection.execute(version_table.insert().values(version=LATEST_VERSION))
     return LATEST_VERSION
@@ -604,10 +612,15 @@ def _validate_current(connection):
                                    "patrol_inspection_issues", "patrol_issue_events", PatrolExecution.__tablename__, revoked,
                                    LoginEvent.__tablename__, OfflineSubmission.__tablename__, IssueEventPhoto.__tablename__,
                                    SafetyLeaveExclusion.__tablename__, ProductionJob.__tablename__, ProductionRun.__tablename__,
-                                   PestRecord.__tablename__, PestPhoto.__tablename__}
+                                   PestRecord.__tablename__, PestPhoto.__tablename__, Scale.__tablename__, ScaleEvent.__tablename__}
     if not expected_tables <= set(inspector.get_table_names()):
         raise SchemaMigrationError("Required patrol tables are missing after migration.")
     runs = ProductionRun.__tablename__
+    for model, keys in ((Scale, {"code", "qr_token"}), (ScaleEvent, {"submission_id"})):
+        table = model.__tablename__
+        if (not set(model.__table__.columns.keys()) <= _column_names(connection, table)
+                or not {(key,) for key in keys} <= set(_unique_keys(connection, table))):
+            raise SchemaMigrationError(f"Missing scale fields or uniqueness constraint on {table}.")
     for model, key in ((PestRecord, "submission_id"), (PestPhoto, "drive_id")):
         table = model.__tablename__
         if not set(model.__table__.columns.keys()) <= _column_names(connection, table) or (key,) not in _unique_keys(connection, table):

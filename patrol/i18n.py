@@ -43,6 +43,9 @@ def patterns():
             offset = field.end()
         parts.append(re.escape(source[offset:]))
         result.append((re.compile("^" + "".join(parts) + "$", re.DOTALL), source, names))
+    # A broad range like "{start} 至 {end}" must not capture a complete
+    # password or validation message before its more specific template.
+    result.sort(key=lambda item: len(_FIELD.sub("", item[1])), reverse=True)
     return result
 
 

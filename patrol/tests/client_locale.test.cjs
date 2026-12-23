@@ -66,6 +66,12 @@ test('offline account role metadata has translations without changing user displ
 });
 
 for (const locale of ['id', 'vi']) {
+  test('password messages take precedence over a generic range in ' + locale, () => {
+    const i18n = runtime(locale);
+    const password = '新密碼請使用 {minimum} 至 {maximum} 個字元。';
+    assert.equal(i18n.t('新密碼請使用 6 至 256 個字元。'), i18n.t(password, {minimum:6, maximum:256}));
+    assert.equal(i18n.t('01 至 10'), i18n.t('{start} 至 {end}', {start:'01', end:'10'}));
+  });
   test('dynamic sync/photo messages translate in ' + locale + ' while user values remain exact', () => {
     const i18n = runtime(locale);
     const source = '移除照片 {number}：{name}', name = '現場照片-Budi-Nguyễn.jpg';

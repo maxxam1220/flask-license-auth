@@ -166,7 +166,7 @@ def test_admin_role_selects_require_explicit_assignment_and_keep_self_locked(app
     selects = re.findall(r'<select name="role"([^>]*)>(.*?)</select>', source, re.S)
     assert selects and all('required' in attrs for attrs, _ in selects)
     expected_roles = {'safety', 'general', 'general_manager', 'engineering', 'general_executor',
-                      'production_worker', 'quality_auditor', 'admin'}
+                      'production_worker', 'quality_auditor', 'packaging_line', 'packaging_admin', 'admin'}
     assert all(set(re.findall(r'<option value="([^"]+)"', options)) == expected_roles for _, options in selects)
     assert 'value="" selected disabled>請選擇角色' in source
     assert 'value="" selected disabled>尚未指派，請選擇角色' in source

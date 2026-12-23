@@ -1,0 +1,20 @@
+{
+  "磅秤 {number}": {"vi":"Cân {number}","id":"Timbangan {number}"},
+  "請使用上方 SCAN 重新掃描磅秤。": {"vi":"Nhấn SCAN ở trên để quét lại mã trên cân.","id":"Ketuk SCAN di atas untuk memindai ulang kode timbangan."},
+  "請掃描本站的磅秤 QR Code。": {"vi":"Vui lòng quét mã QR của cân thuộc hệ thống này.","id":"Pindai kode QR timbangan dari sistem ini."},
+  "請對準一張磅秤 QR 標籤，核對編號後再借用或歸還。": {"vi":"Quét một nhãn QR trên cân rồi kiểm tra mã cân trước khi mượn hoặc trả.","id":"Pindai satu label QR timbangan. Periksa kodenya sebelum meminjam atau mengembalikan."},
+  "已掃到磅秤。繼續會放棄尚未儲存的變更。": {"vi":"Đã quét cân. Nếu tiếp tục, bạn sẽ mất các thay đổi chưa lưu.","id":"Timbangan dipindai. Jika dilanjutkan, perubahan yang belum disimpan akan hilang."},
+  "磅秤資料或狀態已變更，請重新掃描確認。": {"vi":"Thông tin hoặc trạng thái cân đã thay đổi. Vui lòng quét lại để xác nhận.","id":"Data atau status timbangan berubah. Pindai ulang untuk memastikan."},
+  "此帳號沒有磅秤管理權限。": {"vi":"Tài khoản này không có quyền quản lý cân.","id":"Akun ini tidak berhak mengelola timbangan."},
+  "請先完成手機綁定，核准後再用上方 SCAN 掃描磅秤。": {"vi":"Liên kết điện thoại trước. Sau khi được duyệt, nhấn SCAN ở trên để quét mã cân.","id":"Tautkan ponsel terlebih dahulu. Setelah disetujui, ketuk SCAN di atas untuk memindai timbangan."},
+  "找不到這張磅秤標籤，請聯絡系統管理員。": {"vi":"Không tìm thấy nhãn cân này. Vui lòng liên hệ quản trị viên.","id":"Label timbangan tidak ditemukan. Hubungi administrator sistem."},
+  "只能歸還自己借用的磅秤。": {"vi":"Bạn chỉ có thể trả cân do chính mình mượn.","id":"Anda hanya dapat mengembalikan timbangan yang Anda pinjam sendiri."},
+  "磅秤尚在充電，充滿 8 小時後才能借用。": {"vi":"Cân đang sạc. Chỉ có thể mượn sau khi sạc đủ 8 giờ.","id":"Timbangan sedang diisi daya. Tunggu hingga pengisian selesai selama 8 jam."},
+  "{code} 已歸還，請接上充電器。預計 {time} 充滿。": {"vi":"Đã trả cân {code}. Hãy cắm sạc. Dự kiến sạc đầy lúc {time}.","id":"{code} dikembalikan. Sambungkan pengisi daya. Diperkirakan penuh pada {time}."},
+  "已借用 {code}。歸還時請再次掃描同一台磅秤。": {"vi":"Đã mượn cân {code}. Khi trả, hãy quét lại mã trên chính cân đó.","id":"Berhasil meminjam {code}. Pindai ulang timbangan yang sama saat mengembalikan."},
+  "此帳號無法查看全部磅秤狀態。": {"vi":"Tài khoản này không có quyền xem trạng thái tất cả các cân.","id":"Akun ini tidak dapat melihat status semua timbangan."},
+  "編號限 1 至 30 字，名稱限 1 至 80 字，請勿使用控制字元。": {"vi":"Mã dài 1–30 ký tự, tên dài 1–80 ký tự. Không dùng ký tự điều khiển.","id":"Kode harus 1–30 karakter dan nama 1–80 karakter. Jangan gunakan karakter kontrol."},
+  "磅秤資料已更新，請核對後再修改。": {"vi":"Thông tin cân đã thay đổi. Vui lòng kiểm tra trước khi sửa lại.","id":"Data timbangan berubah. Periksa sebelum mengedit lagi."},
+  "磅秤編號已使用，請改用其他編號。": {"vi":"Mã cân này đã được dùng. Vui lòng chọn mã khác.","id":"Kode timbangan sudah digunakan. Pilih kode lain."},
+  "磅秤資料已更新，原 QR 標籤仍可使用。": {"vi":"Đã cập nhật thông tin cân. Nhãn QR cũ vẫn dùng được.","id":"Data timbangan diperbarui. Label QR lama tetap dapat digunakan."}
+}

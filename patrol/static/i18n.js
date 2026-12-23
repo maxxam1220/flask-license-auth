@@ -46,9 +46,11 @@
     });
     if (names.length) {
       parts.push(escapeRegex(key.slice(offset)));
-      patterns.push({re: new RegExp('^' + parts.join('') + '$'), key: key, names: names});
+      patterns.push({re: new RegExp('^' + parts.join('') + '$'), key: key, names: names, literalSize: key.replace(fields, '').length});
     }
   });
+  // Match the most specific message first, as in i18n.patterns().
+  patterns.sort(function (a, b) { return b.literalSize - a.literalSize; });
   function t(source, supplied) {
     var text = source == null ? '' : String(source), key = text, values = {};
     if (locale !== 'zh-Hant' && !Object.prototype.hasOwnProperty.call(messages, key)) {

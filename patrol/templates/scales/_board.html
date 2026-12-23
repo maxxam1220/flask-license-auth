@@ -1,0 +1,61 @@
+{% from '_ui.html' import icon %}
+{% set states = [('available', '可借出', 'circle-check'), ('charging', '充電中', 'clock'), ('borrowed', '借出中', 'users')] %}
+<section data-scale-board data-url="{{ url_for('scales.status', panel=1) }}"
+         data-viewer="{{ current_user.id }}-{{ current_user.auth_version }}-{{ ui_locale }}"
+         aria-label="{{ t('磅秤狀態') }}">
+  <dl class="scales-counts">
+    {% for state, label, symbol in states %}
+      <div class="scales-{{ state }}">
+        <dt>{{ icon(symbol) }}{{ t(label) }}</dt>
+        <dd>{{ scales|selectattr('state', 'equalto', state)|list|length }}</dd>
+      </div>
+    {% endfor %}
+  </dl>
+  {% if pending_sync %}
+    <p class="scales-warning">{{ t('有 {count} 筆借還紀錄已儲存，等待同步至雲端。', count=pending_sync) }}</p>
+  {% endif %}
+  <div class="scales-panel">
+    <table class="scales-table">
+      <caption class="sr-only">{{ t('磅秤狀態') }}</caption>
+      <thead>
+        <tr>
+          <th scope="col">{{ t('編號與名稱') }}</th>
+          <th scope="col">{{ t('借用與充電狀態') }}</th>
+          {% if is_patrol_admin %}<th scope="col" class="scales-edit-cell">{{ t('編輯') }}</th>{% endif %}
+        </tr>
+      </thead>
+      <tbody>
+        {% for scale in scales %}
+          <tr class="scales-{{ scale.state }}">
+            <th scope="row"><strong>{{ scale.code }}</strong><span>{{ scale.display_name }}</span></th>
+            <td>
+              <div class="scales-detail">
+                <span class="scales-badge">
+                  {% for state, label, symbol in states if state == scale.state %}{{ icon(symbol) }}{{ t(label) }}{% endfor %}
+                </span>
+                {% if scale.state == 'charging' %}
+                  <div>
+                    <span>{{ t('剩餘時間') }} <strong class="scales-timer" data-scale-timer data-remaining="{{ scale.remaining }}">{{ '%02d:%02d:%02d'|format(scale.remaining // 3600, scale.remaining // 60 % 60, scale.remaining % 60) }}</strong></span>
+                    <span>{{ t('預計充滿時間') }} <time>{{ scale.ready_at|localtime }}</time></span>
+                  </div>
+                {% elif scale.state == 'borrowed' %}
+                  <div>
+                    <strong>{{ scale.borrower }}</strong>
+                    <span>{{ t('借用時間') }} <time>{{ scale.borrowed_at|localtime }}</time></span>
+                  </div>
+                {% endif %}
+              </div>
+            </td>
+            {% if is_patrol_admin %}
+              <td class="scales-edit-cell">
+                <button class="text-button" type="button" aria-haspopup="dialog" aria-controls="scale-editor"
+                        data-edit-scale="{{ scale.id }}" data-version="{{ scale.version }}"
+                        data-code="{{ scale.code }}" data-name="{{ scale.name }}">{{ t('編輯') }}<span class="sr-only"> {{ scale.code }}</span></button>
+              </td>
+            {% endif %}
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>

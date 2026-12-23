@@ -1,0 +1,123 @@
+"""Check packaging-only accounts from account setup through their scanner entry points."""
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+
+from account_roles import account_role_choice, can_access_scales, can_view_scale_status, role_label
+from i18n import translate
+from models import DeviceBinding, User, db
+from scale_models import seed_scales
+from test_app import PASSWORD, application, login, seeded
+from test_frontend_navigation import mobile_links
+from test_general_manager_role import assign
+from test_quality_auditor import Links
+
+
+@pytest.fixture
+def management(application, seeded):
+    seed_scales(db.session.connection())
+    db.session.commit()
+    admin = application.test_client()
+    login(admin, "manager")
+    return admin
+
+
+@pytest.mark.parametrize("role,label,language,may_view", [
+    ("packaging_line", "包裝產線", "vi", False),
+    ("packaging_admin", "包裝行政", "zh-Hant", True),
+])
+def test_packaging_login_password_setup_binding_and_navigation(application, management, role, label, language, may_view):
+    assert f'<option value="{role}">{label}</option>' in management.get("/admin/users").text
+    created = management.post("/admin/users/create", data={
+        "username": "pack.staff", "display_name": "包裝測試", "role": role, "ui_language": language,
+        "password": PASSWORD, "simple_executor_ui": "1",
+    })
+    assert created.status_code == 302
+    user = db.session.scalar(db.select(User).where(User.username == "pack.staff"))
+    assert user.role == account_role_choice(user) == role
+    assert role_label(user) == label and user.ui_language == language
+    assert user.patrol_category is None and not user.simple_executor_ui
+    assert user.must_change_password and can_access_scales(user) and can_view_scale_status(user) is may_view
+    staff = application.test_client()
+    # A shared bookmark must never land packaging personnel in another workspace.
+    response = staff.post("/production/login", data={
+        "username": user.username, "password": PASSWORD, "next": "/production/history",
+    })
+    assert response.location == "/change-password"
+    setup = staff.get("/change-password")
+    assert setup.status_code == 200 and "data-qr-start" not in setup.text
+    assert urlsplit(staff.get("/scales/").location).path == "/change-password"
+    fresh = PASSWORD + "-pack"
+    assert staff.post("/change-password", data={
+        "current_password": PASSWORD, "new_password": fresh, "confirm_password": fresh,
+    }).location == "/scales/"
+    assert staff.get("/").location == staff.get("/login?next=/dashboard").location == "/scales/"
+    assert staff.get("/api/ui-preferences").get_json()["home_url"] == "/scales/"
+    assert staff.post("/devices/request", data={"label": "我的手機"}).status_code == 302
+    binding = db.session.scalar(db.select(DeviceBinding).where(DeviceBinding.user_id == user.id))
+    assert binding.status == "pending"
+    assert management.post(f"/admin/devices/{binding.id}/approve").status_code == 302
+    assert translate("這個瀏覽器已核准，可以掃描磅秤。", language) in staff.get("/devices").text
+    nav = ["/scales/", "/scales/status", "/devices"] if may_view else ["/scales/", "/devices"]
+    for path in nav + ["/change-password"]:
+        page = staff.get(path)
+        assert page.status_code == 200 and "camera=(self)" in page.headers["Permissions-Policy"]
+        assert translate(label, language) in page.text
+        assert [link["href"] for link in mobile_links(page)] == nav
+        assert set(nav) <= Links(page.text).targets <= set(nav) | {
+            "/change-password", "/logout", "/scales/scan", "", f"/devices/{binding.id}/revoke",
+        }
+        assert "data-scales-only" in page.text and "data-scales-scan" in page.text
+        assert "data-offline-open" not in page.text and "offline-update.js" not in page.text
+        assert 'data-offline-workspace="false"' in page.text
+        assert "data-pest-scan" not in page.text and "scanner-fallback" not in page.text
+        assert page.text.count("data-qr-start") == 2
+        assert 'data-qr-entry="desktop"' in page.text and 'data-qr-entry="header"' in page.text
+    assert staff.get("/scales/status?panel=1").status_code == (200 if may_view else 403)
+    assert staff.get("/scales/labels").status_code == 403
+    assert staff.post("/scales/edit").status_code == 403
+    assert staff.post("/logout").location == "/login"
+    dest = urlsplit(staff.post("/scales/action", data={"ticket": "expired"}).location)
+    assert dest.path == "/login" and parse_qs(dest.query)["next"] == ["/scales/"]
+
+
+def test_packaging_role_changes_invalidate_sessions_and_block_other_workspaces(application, management, seeded):
+    user = seeded["inspector"]
+    staff = application.test_client()
+    login(staff)
+    assert assign(management, user, "packaging_admin").status_code == 302
+    assert urlsplit(staff.get("/dashboard").location).path == "/login"
+    assert login(staff, next="/scales/status?panel=1").location == "/scales/status"
+    for path in ("/dashboard", "/ready", "/records", "/records/export", "/issues", "/missed",
+                 "/safety-leave", "/offline", "/api/offline/prepare", "/pest", "/pest/history",
+                 f"/c/{seeded['daily'].qr_token}", "/production/", "/production/qrs",
+                 "/admin/users", "/admin/devices", "/admin/points"):
+        assert staff.get(path).status_code == 403, path
+    for path in ("/pest/scan", "/admin/users/create", "/production/qrs", "/api/offline/sync",
+                 f"/c/{seeded['daily'].qr_token}/confirm"):
+        assert staff.post(path).status_code == 403, path
+    assert assign(management, user, "packaging_line").status_code == 302
+    assert urlsplit(staff.get("/scales/status").location).path == "/login"
+    assert login(staff, next="/scales/status").location == "/scales/"
+    assert staff.get("/scales/status").status_code == 403
+    assert assign(management, user, "safety").status_code == 302
+    assert urlsplit(staff.get("/scales/").location).path == "/login"
+    assert login(staff, next="/scales/").location == "/dashboard"
+    assert staff.get("/scales/").status_code == 403
+
+
+def test_scales_are_visible_to_system_admin_but_hidden_from_unrelated_roles(application, management, seeded):
+    dashboard = management.get("/dashboard")
+    assert "/scales/" in Links(dashboard.text).targets and "data-scales-access" in dashboard.text
+    assert "/scales/labels" in Links(management.get("/scales/status").text).targets
+    staff = application.test_client()
+    for role in ("safety", "general_manager", "general_executor", "quality_auditor", "production_worker"):
+        assert assign(management, seeded["inspector"], role).status_code == 302
+        login(staff, next="/scales/")
+        landing = staff.get("/", follow_redirects=True)
+        assert landing.status_code == 200
+        assert all(not path.startswith("/scales/") for path in Links(landing.text).targets)
+        for path in ("/scales/", "/scales/status", "/scales/labels"):
+            assert staff.get(path).status_code == 403, (role, path)
+        assert staff.post("/scales/scan").status_code == 403
+        assert staff.post("/scales/action").status_code == 403

@@ -67,6 +67,9 @@ function simulate(options = {}) {
   if (options.pestAccess) body.setAttribute('data-pest-access', '');
   if (options.pestOnly) body.setAttribute('data-pest-only', '');
   if (options.pestPage) body.setAttribute('data-pest-page', '');
+  if (options.scalesAccess) body.setAttribute('data-scales-access', '');
+  if (options.scalesPage) body.setAttribute('data-scales-page', '');
+  start.setAttribute('data-qr-entry', options.entry || 'header');
   html.append(body); body.append(background); body.append(dialog);
   hooks.dialog = dialog;
   const track = element({ stopped: false, stop() { this.stopped = true; } });
@@ -76,6 +79,7 @@ function simulate(options = {}) {
   const constraints = [];
   const destinations = [];
   const pestPosts = [];
+  const scalePosts = [];
   const inputs = [{ name: 'label', type: 'hidden', value: '' }, { name: 'csrf_token', type: 'hidden', value: 'test-token' }];
   inputs.namedItem = name => inputs.find(input => input.name === name);
   function sendScan() {
@@ -87,6 +91,10 @@ function simulate(options = {}) {
     requestSubmit: options.legacySubmit ? undefined : sendScan,
   };
   const frames = [];
+  const scaleForm = options.scalesAccess && !options.noScanForm ? {
+    method: 'post', action: origin + '/scales/scan', elements: inputs,
+    requestSubmit() { scalePosts.push(Object.fromEntries(inputs.map(input => [input.name, input.value]))); }
+  } : null;
   let timerId = 0;
   const document = element({
     hidden: false, currentScript: options.currentScript === undefined ? { src: origin + '/static/patrol-scanner.js?v=1' } : options.currentScript,
@@ -94,6 +102,7 @@ function simulate(options = {}) {
     forms: [...(options.forms || []), ...(scanForm ? [scanForm] : [])],
     querySelector: selector => selector === 'form[data-submitting="true"]' ? (options.submitting ? {} : null) :
       selector === 'form[data-pest-scan]' ? scanForm :
+      selector === 'form[data-scales-scan]' ? scaleForm :
       selector === '[data-offline-checkin]' ? options.offlineForm || null : lookup(selector),
     querySelectorAll: selector => { assert.equal(selector, '[data-qr-start]'); return starts; },
     head: { append(script) {
@@ -147,8 +156,47 @@ function simulate(options = {}) {
     await nextTurn();
   }
   return { start, starts, draft, keep, discard, close, retry, status, englishStatus, dialog, video, track, stream, document, window, frames, background,
-    requests, constraints, destinations, pestPosts, scanForm, timers, click, step };
+    requests, constraints, destinations, pestPosts, scalePosts, scanForm, timers, click, step };
 }
+
+test('only the top mobile and desktop SCAN accept a scale tag; never navigate or use offline routing', async () => {
+  const label = '/scales/tag/' + 'ab_CD-01'.repeat(4);
+  for (const entry of ['header', 'desktop', 'dashboard', 'next']) {
+    const scan = simulate({ scalesAccess: true, entry, detect: () => [qr(label)],
+      route: () => assert.fail('scale passed to offline routing') });
+    scan.click(scan.start);
+    await nextTurn();
+    assert.deepEqual(scan.destinations, []);
+    assert.deepEqual(scan.pestPosts, []);
+    assert.deepEqual(scan.scalePosts, ['header','desktop'].includes(entry) ? [{label, csrf_token:'test-token'}] : []);
+  }
+  for (const options of [{}, {scalesAccess: true, noScanForm: true}]) {
+    const scan = simulate({ ...options, detect: () => [qr(label)] });
+    scan.click(scan.start);
+    await nextTurn();
+    assert.deepEqual(scan.scalePosts, []);
+    assert.deepEqual(scan.destinations, []);
+  }
+});
+
+test('scale scanner ignores patrol, pest, malformed, ambiguous and external codes', async () => {
+  const label = '/scales/tag/' + 'z'.repeat(32);
+  let values = ['/c/check1'];
+  const scan = simulate({scalesAccess: true, scalesPage: true, pestAccess: true, detect: () => values.map(qr)});
+  scan.click(scan.start);
+  await nextTurn();
+  for (values of [['/pest/check/lamp/1F-01'], [label + '?a=1'], [label.slice(0,-1)],
+      ['https://other.test' + label], [label, '/c/check1'], [label, label.replace('z', 'a')]]) {
+    await scan.step();
+    assert.deepEqual(scan.scalePosts, []);
+    assert.deepEqual(scan.pestPosts, []);
+    assert.deepEqual(scan.destinations, []);
+  }
+  values = [label];
+  await scan.step();
+  assert.deepEqual(scan.scalePosts, [{label, csrf_token:'test-token'}]);
+  assert.equal(scan.track.stopped, true);
+});
 
 test('only an authorized same-origin pest label is posted with the scan form CSRF; no raw URL or offline navigation', async () => {
   const path = '/pest/check/lamp/B1F-01';

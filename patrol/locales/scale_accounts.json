@@ -1,0 +1,58 @@
+{
+  "包裝產線可掃碼借還磅秤，包裝行政另可查看所有磅秤狀態。": {
+    "vi": "Nhân viên dây chuyền đóng gói có thể quét mã để mượn và trả cân. Nhân viên hành chính đóng gói còn có thể xem trạng thái của tất cả các cân.",
+    "id": "Staf lini pengemasan dapat memindai kode untuk meminjam dan mengembalikan timbangan. Staf administrasi pengemasan juga dapat melihat status semua timbangan."
+  },
+  "此帳號僅可使用磅秤管理。": {
+    "vi": "Tài khoản này chỉ được sử dụng chức năng quản lý cân.",
+    "id": "Akun ini hanya dapat digunakan untuk pengelolaan timbangan."
+  },
+  "返回磅秤管理": {
+    "vi": "Quay lại quản lý cân",
+    "id": "Kembali ke pengelolaan timbangan"
+  },
+  "請回到磅秤管理，用上方 SCAN 重新掃描。": {
+    "vi": "Hãy quay lại trang quản lý cân và nhấn SCAN ở trên để quét lại.",
+    "id": "Kembali ke halaman pengelolaan timbangan lalu ketuk SCAN di atas untuk memindai ulang."
+  },
+  "申請已送出，請系統管理員核准後再借還磅秤。": {
+    "vi": "Đã gửi yêu cầu. Vui lòng chờ quản trị viên duyệt trước khi mượn hoặc trả cân.",
+    "id": "Permintaan telah dikirim. Tunggu persetujuan administrator sebelum meminjam atau mengembalikan timbangan."
+  },
+  "· 請使用本人帳號與已核准的手機瀏覽器借還磅秤。": {
+    "vi": "· Dùng tài khoản của bạn và trình duyệt điện thoại đã được duyệt để mượn và trả cân.",
+    "id": "· Gunakan akun Anda sendiri dan peramban ponsel yang telah disetujui untuk meminjam dan mengembalikan timbangan."
+  },
+  "目前可借還磅秤：": {
+    "vi": "Trình duyệt hiện dùng để mượn và trả cân: ",
+    "id": "Peramban yang saat ini dapat digunakan untuk meminjam dan mengembalikan timbangan: "
+  },
+  "核准換機前，仍可使用原本的瀏覽器借還磅秤。": {
+    "vi": "Bạn vẫn có thể dùng trình duyệt cũ để mượn và trả cân trong khi chờ duyệt yêu cầu đổi thiết bị.",
+    "id": "Anda masih dapat menggunakan peramban lama untuk meminjam dan mengembalikan timbangan sampai pergantian perangkat disetujui."
+  },
+  "請使用自己的手機瀏覽器借還磅秤": {
+    "vi": "Dùng trình duyệt trên điện thoại của bạn để mượn và trả cân",
+    "id": "Gunakan peramban di ponsel Anda sendiri untuk meminjam dan mengembalikan timbangan"
+  },
+  "這個瀏覽器已核准，可以掃描磅秤。": {
+    "vi": "Trình duyệt này đã được duyệt. Bạn có thể quét mã trên cân.",
+    "id": "Peramban ini telah disetujui. Anda dapat memindai kode pada timbangan."
+  },
+  "請用上方 SCAN 掃描磅秤，再確認借用或歸還。": {
+    "vi": "Nhấn SCAN ở trên để quét mã trên cân, sau đó xác nhận mượn hoặc trả cân.",
+    "id": "Ketuk SCAN di atas untuk memindai kode pada timbangan, lalu konfirmasikan peminjaman atau pengembalian."
+  },
+  "如需繼續使用這個瀏覽器借還磅秤，請重新申請並聯繫系統管理員確認。": {
+    "vi": "Để tiếp tục mượn và trả cân bằng trình duyệt này, hãy gửi lại yêu cầu và liên hệ quản trị viên để xác nhận.",
+    "id": "Untuk tetap meminjam dan mengembalikan timbangan lewat peramban ini, ajukan ulang permintaan dan hubungi administrator untuk konfirmasi."
+  },
+  "申請後需經系統管理員核准，才能借還磅秤。": {
+    "vi": "Bạn chỉ có thể mượn hoặc trả cân sau khi quản trị viên duyệt yêu cầu.",
+    "id": "Anda dapat meminjam atau mengembalikan timbangan setelah administrator menyetujui permintaan Anda."
+  },
+  "解除「{label}」後，該瀏覽器將無法借還磅秤。確定解除？": {
+    "vi": "Sau khi hủy liên kết “{label}”, bạn sẽ không thể mượn và trả cân trên trình duyệt đó. Bạn có chắc muốn hủy liên kết không?",
+    "id": "Setelah tautan “{label}” dilepas, peramban tersebut tidak dapat digunakan untuk meminjam dan mengembalikan timbangan. Lepas tautan?"
+  }
+}

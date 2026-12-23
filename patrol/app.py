@@ -29,6 +29,7 @@ from werkzeug.exceptions import HTTPException
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from account_roles import (ACCOUNT_CHOICES, ACCOUNT_ROLE_LABELS, account_role_choice,
+                           can_access_scales, can_view_scale_status, is_packaging_user,
                            is_production_worker, is_quality_auditor, role_label)
 from checklist_catalog import checklist_for_point, checklist_revision, validate_checklist
 from checklist_records import checklist_snapshot, encode_checklist, checklist_text
@@ -54,6 +55,9 @@ from production_models import ProductionRun
 from production_sheet_sync import configure_sheet_sync
 from pest import bp as pest_bp, can_access_pest
 from pest_sync import configure_pest_sync
+from scales import bp as scales_bp
+from scale_models import seed_scales
+from scale_sync import configure_scale_sync
 from daily_rounds import daily2_anytime, next_daily2_slot
 from patrol_calendar import FIXED_FREQUENCIES, scheduled_weekdays, is_fixed_schedule_day, is_excluded_day, obligation_required, has_calendar_year, CALENDAR_COVERAGE_END
 from safety_leave import can_manage_safety_leave, get_safety_leave_dates, register_routes as register_safety_leave
@@ -323,13 +327,17 @@ def create_app(config=None):
     app.register_blueprint(pest_bp)
     app.extensions["pest_now_utc"] = lambda: now_utc()
     configure_pest_sync(app)
+    app.register_blueprint(scales_bp)
+    app.extensions["scales_now_utc"] = lambda: now_utc()
+    configure_scale_sync(app)
 
     def in_production_site():
         return request.path == "/production" or request.path.startswith("/production/")
 
     def production_account_view(user=None):
         account = user or g.get("user")
-        return not is_quality_auditor(account) and (in_production_site() or is_production_worker(account))
+        return (not is_quality_auditor(account) and not is_packaging_user(account)
+                and (in_production_site() or is_production_worker(account)))
 
     def account_endpoint(action, user=None):
         return "production_" + action if production_account_view(user) else action
@@ -397,6 +405,8 @@ def create_app(config=None):
                 "can_view_executor_issues": can_view_executor_issues(user),
                 "can_manage_safety_leave": can_manage_safety_leave(user),
                 "can_access_pest": can_access_pest(user), "is_quality_auditor": is_quality_auditor(user),
+                "can_access_scales": can_access_scales(user), "is_packaging_user": is_packaging_user(user),
+                "can_view_scale_status": can_view_scale_status(user),
                 "calendar_coverage_end": CALENDAR_COVERAGE_END,
                 "missed_start_date": app.config["MISSED_START_DATE"],
                 "localized_point_name": localized_point_name, "client_i18n": client_catalog(),
@@ -483,7 +493,10 @@ def create_app(config=None):
         if request.blueprint == pest_bp.name:
             can_scan = bool(can_access_pest(viewer) and not viewer.must_change_password
                             and template.name in {"pest/home.html", "pest/check.html", "pest/history.html"})
-        if is_quality_auditor(viewer):
+        if request.blueprint == scales_bp.name:
+            can_scan = bool(can_access_scales(viewer) and not viewer.must_change_password
+                            and template.name in {"scales/home.html", "scales/status.html"})
+        if is_quality_auditor(viewer) or is_packaging_user(viewer):
             can_scan = not viewer.must_change_password and (can_scan or template.name in {"devices.html", "change_password.html"})
         if request.blueprint == production_bp.name:
             can_scan = bool(viewer and not viewer.must_change_password and template.name in {
@@ -498,7 +511,8 @@ def create_app(config=None):
         g.patrol_voice_result = None
         # Activate a scheduled frequency before any page or submission can use
         # the prior day's current rule. This transaction precedes user work.
-        if not in_production_site() and request.endpoint not in ("static", "offline_worker", "offline_page", "healthz"):
+        if (not in_production_site() and request.blueprint != scales_bp.name
+                and request.endpoint not in ("static", "offline_worker", "offline_page", "healthz")):
             from point_assignment_revision import activate_due_point_frequencies
             try:
                 activate_due_point_frequencies(now_utc())
@@ -535,14 +549,16 @@ def create_app(config=None):
                     "static", "healthz", "offline_worker",
                 }):
             abort(403, description="此帳號僅可使用製造報工。")
-        # Quality auditors have no regular patrol or reporting scope. Apply the
-        # same boundary to bookmarked URLs, all write methods and offline APIs.
-        if (is_quality_auditor(g.user) and request.endpoint is not None
-                and request.blueprint != pest_bp.name and request.endpoint not in {
-                    "index", "login", "logout", "change_password", "devices", "request_device",
-                    "revoke_own_device", "ui_preferences", "static", "healthz", "offline_worker",
-                }):
-            abort(403, description="此帳號僅可使用病媒巡檢。")
+        # Dedicated accounts may only visit their own workspace and personal
+        # account/device settings, even via bookmarks, POSTs or offline APIs.
+        if request.endpoint is not None and request.endpoint not in {
+                "index", "login", "logout", "change_password", "devices", "request_device",
+                "revoke_own_device", "ui_preferences", "static", "healthz", "offline_worker",
+        }:
+            if is_quality_auditor(g.user) and request.blueprint != pest_bp.name:
+                abort(403, description="此帳號僅可使用病媒巡檢。")
+            if is_packaging_user(g.user) and request.blueprint != scales_bp.name:
+                abort(403, description="此帳號僅可使用磅秤管理。")
         if g.get("frequency_update_error") and request.endpoint in (
                 "dashboard", "ready", "dashboard_ready", "checkin", "confirm_checkin",
                 "offline_prepare", "offline_sync"):
@@ -616,6 +632,9 @@ def create_app(config=None):
             return url_for("checkin", token=args["token"])
         if request.endpoint in ("pest.check", "pest.scan"):
             return url_for("pest.home")
+        if request.blueprint == scales_bp.name:
+            # Never carry a previous account's scan or action through sign-in.
+            return url_for("scales.home")
         if request.endpoint in ("resolve_issue", "reopen_issue"):
             # This remains an encoded query value on a fixed local detail URL.
             # It is normalized with the authenticated role after sign-in.
@@ -721,6 +740,8 @@ def create_app(config=None):
 
     app.extensions["pest_device_binding"] = device_binding
     app.extensions["pest_lock_user"] = lock_current_user
+    app.extensions["scales_device_binding"] = device_binding
+    app.extensions["scales_lock_user"] = lock_current_user
 
     def browser_in_use_by_another_account():
         # Setting the single device cookie here would silently strand the first
@@ -760,6 +781,8 @@ def create_app(config=None):
         user = user or g.get("user")
         if is_quality_auditor(user):
             return url_for("pest.home")
+        if is_packaging_user(user):
+            return url_for("scales.home")
         if is_production_worker(user):
             return url_for("production.home")
         return url_for("ready" if uses_simple_executor_ui(user) else "dashboard")
@@ -776,8 +799,19 @@ def create_app(config=None):
                 return fallback
             if user and endpoint.startswith("pest.") and not can_access_pest(user):
                 return fallback
+            if is_packaging_user(user):
+                allowed = {"scales.home", "devices", "change_password"}
+                if can_view_scale_status(user):
+                    allowed.add("scales.status")
+                if endpoint not in allowed:
+                    return fallback
+            if user and endpoint.startswith("scales.") and not can_access_scales(user):
+                return fallback
             if production_site and not (endpoint.startswith("production.") or endpoint == "production_change_password"):
                 return fallback
+            if endpoint in ("scales.home", "scales.status"):
+                # Polling returns a fragment. Always land on a complete page.
+                return url_for(endpoint)
         except (HTTPException, ValueError):
             return fallback
         return value
@@ -912,7 +946,8 @@ def create_app(config=None):
     @app.route("/login", methods=["GET", "POST"])
     @app.route("/production/login", methods=["GET", "POST"], endpoint="production_login")
     def login():
-        if g.user and (production_account_view() or is_quality_auditor(g.user)) and request.method == "GET":
+        if (g.user and request.method == "GET"
+                and (production_account_view() or is_quality_auditor(g.user) or is_packaging_user(g.user))):
             return redirect(safe_next(request.args.get("next"), g.user))
         if request.method == "POST":
             username = request.form.get("username", "").strip().lower()
@@ -2047,7 +2082,8 @@ def create_app(config=None):
         db.session.commit()
         response = redirect(devices_url(destination))
         response.set_cookie(DEVICE_COOKIE, token, max_age=365 * 86400, httponly=True, secure=app.config["COOKIE_SECURE"], samesite="Lax", path="/")
-        flash("申請已送出，請系統管理員核准後再填寫病媒巡檢。" if is_quality_auditor(g.user)
+        flash("申請已送出，請系統管理員核准後再借還磅秤。" if is_packaging_user(g.user)
+              else "申請已送出，請系統管理員核准後再填寫病媒巡檢。" if is_quality_auditor(g.user)
               else "申請已送出，請系統管理員核准後再打卡。", "success")
         return response
 
@@ -2990,7 +3026,8 @@ def create_app(config=None):
         source = None if error.description == type(error).description else error.description
         message = t(source) if source else None
         voice_result = None
-        if request.endpoint in ("checkin", "confirm_checkin") and not is_quality_auditor(g.get("user")):
+        if (request.endpoint in ("checkin", "confirm_checkin") and not is_quality_auditor(g.get("user"))
+                and not is_packaging_user(g.get("user"))):
             kind = ("login_required" if not g.get("user") else g.get("patrol_voice_result") or
                     ("not_saved" if request.endpoint == "confirm_checkin" and error.code not in (403, 404) else "point_unavailable"))
             voice_result = voice_marker(kind)
@@ -3108,6 +3145,7 @@ def create_app(config=None):
         db.create_all()
         if db.session.scalar(select(db.func.count(User.id))):
             raise click.ClickException("Demo seed requires an empty database.")
+        seed_scales(db.session.connection())
         passwords = {}
         for username, name, role in [("admin", "巡檢管理員", "admin"), ("inspector", "示範巡檢員", "inspector")]:
             password = secrets.token_urlsafe(15)

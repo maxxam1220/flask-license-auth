@@ -1,0 +1,38 @@
+{% from '_ui.html' import icon %}
+<!doctype html>
+<html lang="{{ ui_locale }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>{{ t('磅秤 QR 標籤') }}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='scales.css') }}">
+  <script defer src="{{ url_for('static', filename='app.js') }}"></script>
+</head>
+<body class="scales-print">
+  <main>
+    <header>
+      <a class="back-link" href="{{ url_for('scales.status') }}">{{ icon('back') }}{{ t('磅秤狀態') }}</a>
+      <div class="scales-heading">
+        <h1>{{ t('磅秤 QR 標籤') }}</h1>
+        <button type="button" class="button button-primary" data-print>{{ icon('print') }}{{ t('列印 {count} 張標籤', count=scales|length) }}</button>
+      </div>
+      <p>{{ t('請選 A4 直式、實際大小，並關閉頁首與頁尾。') }}</p>
+    </header>
+    {% for group in scales|batch(10) %}
+      <section class="scales-sheet">
+        {% for scale in group %}
+          <article class="scales-label">
+            <div>
+              <strong{% if scale.code|length > 12 %} class="scales-long-code"{% endif %}>{{ scale.code }}</strong>
+              <span{% if scale.name|length > 32 %} class="scales-long-name"{% endif %}>{{ scale.name }}</span>
+              <small><span lang="zh-Hant">借用／歸還</span> · <span lang="vi">Mượn / Trả</span><br>SCAN</small>
+            </div>
+            <img width="160" height="160" src="{{ qr_data(scale.id) }}" alt="{{ scale.code }} QR Code">
+          </article>
+        {% endfor %}
+      </section>
+    {% endfor %}
+  </main>
+</body>
+</html>

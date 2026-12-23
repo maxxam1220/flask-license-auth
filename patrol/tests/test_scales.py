@@ -1,0 +1,169 @@
+"""Online-only loans: QR tickets, state, role boundaries and immutable snapshots."""
+from datetime import timedelta
+import re
+
+import pytest
+from sqlalchemy import select
+
+from models import AuditLog, db
+from scale_models import Scale, ScaleEvent, seed_scales
+from scales import CHARGE, TICKET_SECONDS
+from test_app import FIXED_NOW, actors_only, application, approve_browser, login
+
+
+@pytest.fixture
+def register(application, actors_only):
+    for key in ("inspector", "colleague"):
+        actors_only[key].role, actors_only[key].patrol_category = "packaging_line", None
+    seed_scales(db.session.connection())
+    db.session.commit()
+    return actors_only, ["/scales/tag/" + item.qr_token for item in db.session.scalars(select(Scale).order_by(Scale.id))]
+
+
+def connected(app, user):
+    client = app.test_client()
+    login(client, user.username)
+    approve_browser(client, user)
+    return client
+
+
+def scan(client, tag):
+    result = client.post("/scales/scan", data={"label": tag})
+    assert result.status_code == 303 and result.location == "/scales/"
+    with client.session_transaction() as state:
+        return state["scale_scan"]["id"]
+
+
+def submit(client, ticket, action="borrow"):
+    return client.post("/scales/action", data={"ticket_id": ticket, "action": action})
+
+
+def test_own_loans_scan_required_and_eight_hour_boundary(application, register, monkeypatch):
+    users, tags = register
+    client = connected(application, users["inspector"])
+    page = client.get("/scales/").text
+    assert "/scales/action" not in page and "/scales/status" not in page and "/scales/tag/" not in page
+    assert submit(client, "manual").status_code == 403
+    assert client.get(tags[0]).status_code == 404
+    assert client.get("/scales/scan").status_code == 405
+    first = scan(client, tags[0])
+    page = client.get("/scales/").text
+    assert first in page and 'name="action" value="borrow"' in page and tags[0] not in page
+    assert submit(client, first).status_code == 303
+    assert submit(client, first, "return").status_code == 403
+    assert submit(client, scan(client, tags[1])).status_code == 303
+    page = client.get("/scales/").text
+    assert all(code in page for code in ("SC-01", "SC-02")) and "SC-03" not in page
+    assert "/scales/action" not in page
+    returned = FIXED_NOW + timedelta(hours=2)
+    monkeypatch.setitem(application.extensions, "scales_now_utc", lambda: returned)
+    ticket = scan(client, tags[0])
+    page = client.get("/scales/").text
+    assert 'name="action" value="return"' in page and "歸還／充電" in page
+    assert submit(client, ticket, "return").status_code == 303
+    assert submit(client, ticket, "return").status_code == 403
+    loan, _, receipt = db.session.scalars(select(ScaleEvent).order_by(ScaleEvent.id)).all()
+    assert receipt.borrowed_at == loan.created_at == FIXED_NOW.replace(tzinfo=None)
+    assert receipt.charging_until == returned.replace(tzinfo=None) + timedelta(hours=8)
+    assert receipt.actor_id == receipt.borrower_id == loan.actor_id
+    cooling = scan(client, tags[0])
+    page = client.get("/scales/").text
+    assert "08:00:00" in page and "充電中" in page and "disabled" in page
+    assert submit(client, cooling).status_code == 409
+    monkeypatch.setitem(application.extensions, "scales_now_utc", lambda: returned + CHARGE - timedelta(microseconds=1))
+    assert submit(client, cooling).status_code == 403
+    last = scan(client, tags[0])
+    assert "00:00:01" in client.get("/scales/").text
+    assert submit(client, last).status_code == 409
+    monkeypatch.setitem(application.extensions, "scales_now_utc", lambda: returned + CHARGE)
+    assert submit(client, last).status_code == 303
+    scale = db.session.get(Scale, loan.scale_id)
+    assert scale.borrower_id == loan.actor_id and scale.charging_until is None
+    assert db.session.query(ScaleEvent).count() == 4
+
+
+def test_privacy_and_assisted_return_preserve_both_actors(application, register):
+    users, tags = register
+    owner, colleague = users["inspector"], users["colleague"]
+    borrower = connected(application, owner)
+    other = connected(application, colleague)
+    assert submit(borrower, scan(borrower, tags[0])).status_code == 303
+    assert "SC-01" not in other.get("/scales/").text
+    ticket = scan(other, tags[0])
+    html = other.get("/scales/").text
+    assert owner.display_name not in html and "/scales/action" not in html and "借出中" in html
+    assert submit(other, ticket, "return").status_code == 403
+    owner.display_name = "Updated name"
+    owner.active = False
+    colleague.role, colleague.ui_language = "packaging_admin", "vi"
+    db.session.commit()
+    board = other.get("/scales/status").text
+    assert "Inspector Alpha" in board and "Đang cho mượn" in board and "Cân 01" in board
+    assert "/scales/action" not in board and "/scales/tag/" not in board and "/scales/edit" not in board
+    assert "docs.google.com" not in board
+    ticket = scan(other, tags[0])
+    assert "Trả hộ và sạc cân" in other.get("/scales/").text
+    assert submit(other, ticket, "return").status_code == 303
+    loan, receipt = db.session.scalars(select(ScaleEvent).order_by(ScaleEvent.id)).all()
+    assert receipt.borrower_name == loan.borrower_name == "Inspector Alpha"
+    assert receipt.actor_name == "Inspector Bravo" and receipt.actor_id == colleague.id
+    assert receipt.borrower_id == owner.id
+    board = other.get("/scales/status?panel=1").text
+    assert "Đang sạc" in board and "08:00:00" in board and "Inspector Alpha" not in board
+
+
+def test_forged_replaced_expired_and_revoked_scan_tickets(application, register, monkeypatch):
+    users, tags = register
+    client = application.test_client()
+    login(client)
+    assert client.post("/scales/scan", data={"label": tags[0]}).location == "/devices"
+    binding = approve_browser(client, users["inspector"])
+    for value in (tags[0] + "?id=1", "/scales/tag/SC-01", [tags[0], tags[0]], "https://other.test" + tags[0]):
+        assert client.post("/scales/scan", data={"label": value}).status_code == 400
+    assert client.post("/scales/scan", data={"label": "/scales/tag/" + "A" * 32}).status_code == 404
+    old, active = scan(client, tags[0]), scan(client, tags[1])
+    assert submit(client, old).status_code == 403
+    assert submit(client, [active, active]).status_code == 403
+    assert submit(client, active, ["borrow", "return"]).status_code == 400
+    monkeypatch.setitem(application.extensions, "scales_now_utc", lambda: FIXED_NOW + timedelta(seconds=TICKET_SECONDS))
+    assert submit(client, active).status_code == 403
+    active = scan(client, tags[0])
+    binding.status = "revoked"
+    db.session.commit()
+    assert submit(client, active).status_code == 403
+    assert db.session.query(ScaleEvent).count() == 0
+
+
+def test_csrf_is_required_on_scan_and_confirmation(application, register):
+    users, tags = register
+    client = connected(application, users["inspector"])
+    application.config["CSRF_ENABLED"] = True
+    form = re.search(r'data-scales-scan hidden>(.*?)</form>', client.get("/scales/").text, re.S)[1]
+    csrf = re.search(r'name="csrf_token" value="([^"]+)"', form)[1]
+    assert client.post("/scales/scan", data={"label": tags[0]}).status_code == 400
+    assert client.post("/scales/scan", data={"label": tags[0], "csrf_token": csrf}).status_code == 303
+    ticket = re.search(r'name="ticket_id" value="([^"]+)"', client.get("/scales/").text)[1]
+    assert submit(client, ticket).status_code == 400
+    assert client.post("/scales/action", data={"ticket_id": ticket, "action": "borrow", "csrf_token": csrf}).status_code == 303
+    assert db.session.query(ScaleEvent).count() == 1
+
+
+def test_print_and_rename_preserve_tokens_and_history(application, register):
+    users, tags = register
+    admin = connected(application, users["manager"])
+    first = db.session.scalar(select(Scale).order_by(Scale.id))
+    label = admin.get("/scales/labels")
+    assert label.text.count("data:image/png;base64,") == 10 and "no-store" in label.headers["Cache-Control"]
+    assert submit(admin, scan(admin, tags[0])).status_code == 303
+    def save(code, name):
+        return admin.post("/scales/edit", data={"scale_id": first.id, "version": first.version,
+                                                "code": code, "name": name}, follow_redirects=True)
+    assert "磅秤編號已使用" in save("sc-02", "Test").text
+    assert "請勿使用控制字元" in save("", "Test").text
+    assert "PACK-09" in save("pack-09", "包裝甲").text
+    assert first.code == "PACK-09" and first.name == "包裝甲" and first.borrower_id == users["manager"].id
+    assert db.session.scalar(select(AuditLog.id).where(AuditLog.action == "scale_updated"))
+    assert db.session.scalar(select(ScaleEvent)).scale_number == "SC-01"
+    assert submit(admin, scan(admin, tags[0]), "return").status_code == 303
+    assert "08:00:00" in admin.get("/scales/status").text
+    assert first.borrower_id is None and first.charging_until is not None

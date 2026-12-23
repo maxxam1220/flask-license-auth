@@ -3,6 +3,21 @@
 .floor-overview .floor-card-top { margin-bottom: 9px; }
 .floor-overview .floor-card progress { display: block; margin-bottom: 0; }
 
+/* Three admin shortcuts need a full row on phones. */
+@media (max-width: 600px) {
+  [data-scales-access] .page-heading.dashboard-heading {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "title" "copy" "actions";
+  }
+  [data-scales-access] .dashboard-actions { margin-top: .5rem; gap: 6px; align-items: stretch; }
+  [data-scales-access] .dashboard-actions .button {
+    flex: 1 1 0; min-width: 0; padding-inline: 5px; white-space: normal;
+  }
+}
+@media (max-width: 420px) {
+  [data-scales-access] .dashboard-actions .icon { display: none; }
+}
+
 .dashboard-guide { margin: -4px 0 12px; color: var(--muted); }
 .dashboard-guide > summary {
   width: fit-content;

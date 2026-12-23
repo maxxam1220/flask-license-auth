@@ -13,7 +13,7 @@
 {% set explanations = {
   400: '請檢查填寫的內容後再試一次。',
   403: '請確認目前使用的帳號具備這項操作的權限。',
-  404: '請確認連結是否正確，或重新掃描巡檢點的 QR Code。',
+  404: '請回到磅秤管理，用上方 SCAN 重新掃描。' if is_packaging_user else '請確認連結是否正確，或重新掃描巡檢點的 QR Code。',
   405: '請回到系統頁面，使用對應的按鈕完成操作。',
   409: '資料狀態已變更，請返回查看最新狀態。',
   413: '請縮小檔案或減少上傳數量後再試。',
@@ -31,7 +31,7 @@
     <p>{{ t(message or explanations.get(code, '請返回再試一次，或聯繫系統管理員。')) }}</p>
     {% if voice_result %}{{ voice_controls() }}{% endif %}
     <a class="button button-primary" href="{{ recovery_url or (home_url if current_user else url_for('login')) }}">
-      {{ icon('back') }}<span>{{ t(recovery_label or ('返回病媒巡檢' if is_quality_auditor else '返回今日待簽到' if simple_executor_ui else '返回巡檢總覽' if current_user else '返回登入')) }}</span>
+      {{ icon('back') }}<span>{{ t(recovery_label or ('返回磅秤管理' if is_packaging_user else '返回病媒巡檢' if is_quality_auditor else '返回今日待簽到' if simple_executor_ui else '返回巡檢總覽' if current_user else '返回登入')) }}</span>
     </a>
   </section>
 {% endblock %}
