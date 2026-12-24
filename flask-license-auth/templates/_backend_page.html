@@ -58,14 +58,15 @@
   <title>{{ page_title }} ｜ INVIMB 授權後台</title>
   <link rel="icon" href="{{ url_for('static', filename='favicon.ico') }}?v=2" type="image/x-icon">
   <link rel="stylesheet" href="{{ url_for('static', filename='backend.css') }}">
-  <link rel="stylesheet" href="{{ url_for('static', filename=active_page ~ '.css') }}">
-  {% if active_page == 'password' %}
+  {% set standalone = active_page in ('login', 'logout') %}
+  <link rel="stylesheet" href="{{ url_for('static', filename='auth.css' if standalone else active_page ~ '.css') }}">
+  {% if active_page in ('password', 'login') %}
   <script src="{{ url_for('static', filename='web_auth.js') }}" defer></script>
-  {% else %}
+  {% elif active_page in ('admin', 'audit') %}
   <script type="module" src="{{ url_for('static', filename='list-filters.js') }}"></script>
   {% endif %}
 </head>
-<body>
+<body{% if standalone %} class="auth-page"{% endif %}>
   <header class="masthead">
     <div class="shell">
       <div class="brand">
@@ -74,7 +75,7 @@
         </svg>
         INVIMB <span>授權後台</span>
       </div>
-      {{ backend.navigation(active_page) }}
+      {% if not standalone %}{{ backend.navigation(active_page) }}{% endif %}
     </div>
   </header>
   <main class="shell">

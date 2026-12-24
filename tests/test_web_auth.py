@@ -221,6 +221,23 @@ class WebAuthTests(unittest.TestCase):
         self.assertIn('name="password"', response.get_data(as_text=True))
         self.assertNotIn(INITIAL_PASSWORD, response.get_data(as_text=True))
 
+    def test_login_shares_backend_styling_without_protected_navigation(self):
+        html = self.client.get("/login").get_data(as_text=True)
+        for asset in ("backend.css", "auth.css", "web_auth.js"):
+            self.assertIn("/static/" + asset, html)
+        for private_control in ('href="/admin"', 'href="/audit"', 'href="/account/password"',
+                                'action="/logout"', 'list-filters.js'):
+            self.assertNotIn(private_control, html)
+        self.assertEqual(html.count("<form "), 1)
+        self.assertIn('method="post" action="/login"', html)
+        self.assertIn(f'name="csrf_token" value="{self.token()}"', html)
+        self.assertIn('autocomplete="username"', html)
+        self.assertIn('autocomplete="current-password"', html)
+        self.assertIn('data-toggle-password="password"', html)
+        field = html.split('<input id="password"', 1)[1].split(">", 1)[0]
+        self.assertIn('type="password"', field)
+        self.assertNotIn("value=", field)
+
     def test_login_csrf_missing_fields_and_unicode_fail_without_exposing_passwords(self):
         for data in ({"username": USER, "password": INITIAL_PASSWORD},
                      {"username": USER, "password": INITIAL_PASSWORD, "csrf_token": "wrong"},
@@ -251,7 +268,9 @@ class WebAuthTests(unittest.TestCase):
         value = json.loads(decoded)
         self.assertIn(value, (USER, {"username": USER}))
         self.client.post("/logout", data={"csrf_token": self.token()})
-        self.client.get("/login")
+        html = self.client.get("/login").get_data(as_text=True)
+        self.assertIn(f'value="{USER}"', html)
+        self.assertIn('name="remember_username" value="1" checked', html)
         self.assertEqual(self.contexts[-1]["username"], USER)
         self.assertTrue(self.contexts[-1]["remember_username"])
         self.assertEqual(self.login(remember=False).status_code, 302)
@@ -273,6 +292,8 @@ class WebAuthTests(unittest.TestCase):
             self.assertEqual(response.status_code, 429 if attempt == 4 else 401)
             self.assertTrue(self.db.transactions[-1]["committed"])
             self.assertTrue(any("FOR UPDATE" in sql for sql, _ in self.db.transactions[-1]["calls"]))
+        self.assertIn('role="alert"', response.get_data(as_text=True))
+        self.assertIn(response.headers["Retry-After"] + " 秒", response.get_data(as_text=True))
         self.assertEqual(self.db.state["failed_attempts"], 5)
         self.assertEqual(self.db.state["locked_until"], NOW + timedelta(seconds=300))
         self.assertEqual(self.login(password=INITIAL_PASSWORD).status_code, 429)
@@ -419,7 +440,13 @@ class WebAuthTests(unittest.TestCase):
 
     def test_logout_get_only_confirms_and_post_requires_csrf(self):
         self.assertEqual(self.login().status_code, 302)
-        self.assertEqual(self.client.get("/logout").status_code, 200)
+        confirmation = self.client.get("/logout")
+        self.assertEqual(confirmation.status_code, 200)
+        html = confirmation.get_data(as_text=True)
+        self.assertEqual(html.count('action="/logout"'), 1)
+        self.assertIn(f'name="csrf_token" value="{self.token()}"', html)
+        self.assertIn('href="/admin"', html)
+        self.assertNotIn('web_auth.js', html)
         with self.client.session_transaction() as state:
             self.assertTrue(state["logged_in"])
         self.assertEqual(self.client.post("/logout", data={"csrf_token": "wrong"}).status_code, 400)

@@ -86,6 +86,23 @@ main { padding-block: 30px 44px; }
 .field input::placeholder { color: var(--quiet); opacity: 1; }
 .applied { display: none; }
 
+/* Login and password change */
+.password-control { position: relative; }
+.password-control input { height: 44px; background: var(--base); padding-right: 66px; }
+.password-control input::-ms-reveal { display: none; }
+.password-toggle {
+  position: absolute;
+  inset: 2px 2px 2px auto;
+  width: 58px;
+  font-size: 13px;
+  font-weight: 600;
+  border: 0;
+  color: var(--blue);
+  border-radius: 4px;
+  background: transparent;
+}
+.password-toggle:hover { background: var(--raised); }
+
 /* Result counts and pagination */
 .results { background: var(--surface); border: 1px solid var(--line); border-radius: 9px; }
 .toolbar, .pagination { justify-content: space-between; gap: 16px; padding: 13px 20px; }
