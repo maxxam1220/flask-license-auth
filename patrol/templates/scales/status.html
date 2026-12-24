@@ -3,15 +3,15 @@
 {% set title = '磅秤狀態' %}
 {% block head %}
   {{ super() }}
-  <script defer src="{{ url_for('static', filename='scales.js') }}"></script>
+  <script defer src="{{ url_for('static', filename='scales.js', v='grid-1') }}"></script>
 {% endblock %}
 {% block content %}
-<div class="scales-workspace">
-  {% if is_patrol_admin %}<a class="back-link" href="{{ url_for('scales.home') }}">{{ icon('back') }}{{ t('借用與歸還') }}</a>{% endif %}
+<div class="scales-workspace scales-status">
   <header class="scales-heading">
     <h1>{{ t(title) }}</h1>
     {% if can_view_scale_status %}
       <div class="scales-tools">
+        {% if is_patrol_admin %}<a class="button button-secondary" href="{{ url_for('scales.home') }}">{{ icon('scale') }}{{ t('借用與歸還') }}</a>{% endif %}
         {% if sheet_url %}<a class="button button-secondary" href="{{ sheet_url }}" target="_blank" rel="noopener noreferrer">{{ icon('grid') }}{{ t('雲端資料') }}</a>{% endif %}
         {% if is_patrol_admin %}<a class="button button-secondary" href="{{ url_for('scales.labels') }}">{{ icon('print') }}{{ t('列印 QR 標籤') }}</a>{% endif %}
       </div>
@@ -19,7 +19,7 @@
   </header>
   <div class="scales-refresh">
     <p>{{ t('每 30 秒自動更新。借還請使用上方 SCAN。') }}</p>
-    <a class="text-link" href="{{ url_for('scales.status') }}">{{ t('更新列表') }}</a>
+    <a class="text-link" data-scale-refresh href="{{ url_for('scales.status') }}">{{ t('更新列表') }}</a>
   </div>
   <p class="scales-warning" role="status" data-scale-stale hidden>{{ t('暫時無法更新，目前顯示上次查詢結果。') }}</p>
   {% include 'scales/_board.html' %}

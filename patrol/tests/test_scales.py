@@ -114,6 +114,50 @@ def test_privacy_and_assisted_return_preserve_both_actors(application, register)
     assert "Đang sạc" in board and "08:00:00" in board and "Inspector Alpha" not in board
 
 
+def test_status_cards_keep_order_and_permissions_across_refreshes(application, register, monkeypatch):
+    users, tags = register
+    users["colleague"].role = "packaging_admin"
+    db.session.commit()
+    staff = connected(application, users["inspector"])
+    office = connected(application, users["colleague"])
+    admin = connected(application, users["manager"])
+    assert submit(staff, scan(staff, tags[0])).status_code == 303
+    assert submit(office, scan(office, tags[-1])).status_code == 303
+
+    def cards(client, *, panel=False):
+        response = client.get("/scales/status?panel=1" if panel else "/scales/status")
+        assert response.status_code == 200
+        page = response.text
+        assert "data-scale-board" in page and "scales-grid" in page
+        if panel:
+            assert "<html" not in page and "data-qr-start" not in page
+        rows = re.findall(r'<li\b[^>]*data-scale-state="([^"]+)"[^>]*>(.*?)</li>', page, re.S)
+        assert len(rows) == 31
+        for number, (_, card) in enumerate(rows, 1):
+            assert f"SC-{number:02}" in card
+            assert ("data-edit-scale" in card) == (client is admin)
+        return rows
+
+    for viewer in (office, admin):
+        board = cards(viewer)
+        assert [state for state, _ in board] == ["borrowed"] + ["available"] * 29 + ["borrowed"]
+        assert "Inspector Alpha" in board[0][1] and "12:00" in board[0][1]
+        assert "Inspector Bravo" in board[-1][1] and "12:00" in board[-1][1]
+
+    assert submit(office, scan(office, tags[-1]), "return").status_code == 303
+    monkeypatch.setitem(application.extensions, "scales_now_utc", lambda: FIXED_NOW + timedelta(seconds=30))
+    for viewer in (office, admin):
+        board = cards(viewer, panel=True)
+        state, charging = board[-1]
+        assert state == "charging" and "Inspector Bravo" not in charging
+        assert "data-scale-timer" in charging and "07:59:30" in charging and "20:00" in charging
+        assert board[0][0] == "borrowed" and "Inspector Alpha" in board[0][1]
+
+    monkeypatch.setitem(application.extensions, "scales_now_utc", lambda: FIXED_NOW + CHARGE)
+    state, ready = cards(office, panel=True)[-1]
+    assert state == "available" and "data-scale-timer" not in ready
+
+
 def test_forged_replaced_expired_and_revoked_scan_tickets(application, register, monkeypatch):
     users, tags = register
     client = application.test_client()

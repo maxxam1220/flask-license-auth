@@ -38,6 +38,28 @@
 
   let board = document.querySelector('[data-scale-board]');
   if (!board) return;
+  let filter = 'all';
+  function applyFilter(panel) {
+    for (const control of panel.querySelectorAll('[data-scale-filter]')) {
+      control.setAttribute('aria-pressed', String(control.dataset.scaleFilter === filter));
+    }
+    let visible = 0;
+    for (const card of panel.querySelectorAll('[data-scale-state]')) {
+      card.hidden = filter !== 'all' && card.dataset.scaleState !== filter;
+      if (!card.hidden) visible++;
+    }
+    panel.querySelector('[data-scale-empty]').hidden = visible > 0;
+  }
+  document.addEventListener('click', event => {
+    const control = event.target.closest('[data-scale-filter]');
+    if (!control || !board.contains(control)) return;
+    // A pinned filter can be pressed halfway down a long list.
+    const offset = board.getBoundingClientRect().top - control.parentElement.getBoundingClientRect().top;
+    if (offset < 0) window.scrollBy(0, offset);
+    filter = control.dataset.scaleFilter;
+    applyFilter(board);
+  });
+
   const editor = document.getElementById('scale-editor');
   if (editor) {
     const form = editor.querySelector('form');
@@ -55,6 +77,7 @@
   }
 
   const stale = document.querySelector('[data-scale-stale]');
+  const refreshLink = document.querySelector('[data-scale-refresh]');
   let started = performance.now();
   let refreshing = false;
   const paused = () => document.hidden || document.querySelector('dialog[open], form[data-submitting="true"]');
@@ -81,17 +104,25 @@
       }
       // A scan or name change may have started while the refresh was in flight.
       if (paused()) return;
-      const focused = document.activeElement?.dataset.editScale;
+      const focused = document.activeElement;
+      const editId = focused?.dataset.editScale;
+      const filterFocused = focused?.hasAttribute('data-scale-filter');
+      applyFilter(next);
       board.replaceWith(next);
       board = next;
       started = performance.now();
       stale.hidden = true;
-      if (focused) board.querySelector(`[data-edit-scale="${focused}"]`)?.focus({preventScroll: true});
+      if (editId || filterFocused) {
+        const edit = editId && board.querySelector(`[data-edit-scale="${editId}"]`);
+        const target = edit && !edit.closest('[hidden]') ? edit : board.querySelector('[aria-pressed="true"]');
+        target?.focus({preventScroll: true});
+      }
     } catch {
       stale.hidden = false;
     } finally {
       clearTimeout(timeout);
       refreshing = false;
+      refreshLink.removeAttribute('aria-busy');
     }
   }
 
@@ -106,6 +137,13 @@
     }
   }, 1000);
   setInterval(refresh, 30000);
+  refreshLink.addEventListener('click', event => {
+    if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+    event.preventDefault();
+    if (paused()) return;
+    refreshLink.setAttribute('aria-busy', 'true');
+    refresh();
+  });
   document.addEventListener('visibilitychange', refresh);
   window.addEventListener('pageshow', event => { if (event.persisted) refresh(); });
 })();

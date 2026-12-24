@@ -81,9 +81,9 @@
       <ul>
         {% for scale in loans %}
           <li>
-            {{ icon('scale') }}
             <div><strong>{{ scale.code }}</strong><span>{{ scale.display_name }}</span></div>
-            <div><span>{{ t('借用時間') }}</span><time>{{ scale.borrowed_at|localtime }}</time></div>
+            {% set stamp = scale.borrowed_at|localtime %}
+            <div class="scales-when"><span>{{ t('借用時間') }}</span><time title="{{ stamp }}" aria-label="{{ stamp }}">{{ stamp[5:16]|replace('-', '/') }}</time></div>
           </li>
         {% endfor %}
       </ul>
