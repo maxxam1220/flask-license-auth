@@ -19,10 +19,10 @@ from models import (AuditLog, Inspection, InspectionIssue, InspectionPhoto, Issu
 from safety_leave import SafetyLeaveExclusion
 from production_models import ProductionJob, ProductionRun
 from pest_models import PestPhoto, PestRecord
-from scale_models import Scale, ScaleEvent, seed_scales
+from scale_models import Scale, ScaleEvent, scale_defaults, seed_scales
 
 
-LATEST_VERSION = 25
+LATEST_VERSION = 26
 MIGRATION_LOCK_ID = 714032610302
 BASE_TABLES = frozenset({
     "patrol_users", "patrol_points", "patrol_point_schedules",
@@ -170,13 +170,25 @@ def _upgrade_locked(connection) -> int:
 
     version_table.create(connection, checkfirst=True)
     _validate_current(connection)
-    # Only a newly created register receives default equipment. Existing
-    # installations (including an intentionally empty register) are preserved.
     if Scale.__tablename__ not in tables:
         seed_scales(connection)
+    elif current < 26:
+        _expand_scale_register(connection)
     if current < LATEST_VERSION:
         connection.execute(version_table.insert().values(version=LATEST_VERSION))
     return LATEST_VERSION
+
+
+def _expand_scale_register(connection):
+    """Extend the original ten units once, without restoring renamed or removed labels."""
+    codes = list(connection.scalars(select(Scale.code)))
+    if not codes or len(codes) >= 31:
+        return
+    used = {code.upper() for code in codes}
+    candidates = (scale_defaults(n) for n in range(11, 32))
+    additions = [row for row in candidates if row["code"] not in used]
+    if additions:
+        connection.execute(Scale.__table__.insert(), additions[:31 - len(codes)])
 
 
 def _upgrade_v1_to_v2(connection):

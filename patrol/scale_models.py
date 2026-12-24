@@ -58,9 +58,16 @@ class ScaleEvent(db.Model):
     )
 
 
+DEFAULT_SCALE_COUNT = 31
+
+
+def scale_defaults(number):
+    return {"code": f"SC-{number:02}", "name": f"磅秤 {number:02}"}
+
+
 def seed_scales(connection):
     """Initialize an empty register once. Renaming a scale must never recreate it."""
     if connection.scalar(select(Scale.id).limit(1)) is None:
         connection.execute(Scale.__table__.insert(), [
-            {"code": f"SC-{n:02}", "name": f"磅秤 {n:02}"} for n in range(1, 11)
+            scale_defaults(n) for n in range(1, DEFAULT_SCALE_COUNT + 1)
         ])

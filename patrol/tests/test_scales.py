@@ -150,12 +150,26 @@ def test_csrf_is_required_on_scan_and_confirmation(application, register):
     assert db.session.query(ScaleEvent).count() == 1
 
 
-def test_print_and_rename_preserve_tokens_and_history(application, register):
+def test_print_all_scale_qr_labels_ten_per_a4_sheet(application, register):
+    users, tags = register
+    admin = connected(application, users["manager"])
+    response = admin.get("/scales/labels")
+    assert response.status_code == 200 and "no-store" in response.headers["Cache-Control"]
+    assert "A4" in response.text and "列印 31 張標籤" in response.text
+    pages = re.findall(r'<section class="scales-sheet">(.*?)</section>', response.text, re.S)
+    assert [page.count('class="scales-label"') for page in pages] == [10, 10, 10, 1]
+    codes = re.findall(r'alt="(SC-\d+) QR Code"', response.text)
+    assert codes == [f"SC-{n:02}" for n in range(1, 32)]
+    images = re.findall(r'src="data:image/png;base64,([^"]+)"', response.text)
+    assert len(images) == len(set(images)) == len(tags) == len(set(tags)) == 31
+    assert submit(admin, scan(admin, tags[-1])).status_code == 303
+    assert "SC-31" in admin.get("/scales/").text
+
+
+def test_rename_preserves_tokens_and_history(application, register):
     users, tags = register
     admin = connected(application, users["manager"])
     first = db.session.scalar(select(Scale).order_by(Scale.id))
-    label = admin.get("/scales/labels")
-    assert label.text.count("data:image/png;base64,") == 10 and "no-store" in label.headers["Cache-Control"]
     assert submit(admin, scan(admin, tags[0])).status_code == 303
     def save(code, name):
         return admin.post("/scales/edit", data={"scale_id": first.id, "version": first.version,

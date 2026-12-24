@@ -28,11 +28,11 @@ def test_postgres_v24_adds_only_scale_tables_and_initializes_labels_once(postgre
         assert upgrade_schema(db.engine) == LATEST_VERSION
         assert set(inspect(db.engine).get_table_names()) == before | {"patrol_scales", "patrol_scale_events"}
         assert db.session.get(User, original).display_name == "原巡檢員"
-        assert db.session.get(SchemaVersion, 25)
+        assert db.session.get(SchemaVersion, LATEST_VERSION)
         items = db.session.scalars(select(Scale).order_by(Scale.code)).all()
-        assert [item.code for item in items] == [f"SC-{n:02}" for n in range(1, 11)]
+        assert [item.code for item in items] == [f"SC-{n:02}" for n in range(1, 32)]
         labels = [item.qr_token for item in items]
-        assert len(set(labels)) == 10 and all(len(token) == 32 for token in labels)
+        assert len(set(labels)) == 31 and all(len(token) == 32 for token in labels)
         items[0].code, items[0].name = "CUSTOM", "包裝線甲"
         db.session.commit()
         db.session.remove()
@@ -42,6 +42,27 @@ def test_postgres_v24_adds_only_scale_tables_and_initializes_labels_once(postgre
         assert [item.qr_token for item in items] == labels
         assert (items[0].code, items[0].name) == ("CUSTOM", "包裝線甲")
         assert db.session.scalar(select(ScaleEvent.id)) is None
+
+
+def test_postgres_v25_appends_21_scales_once(postgres_app):
+    with postgres_app.app_context():
+        db.session.add(SchemaVersion(version=25))
+        db.session.add_all(Scale(code=f"SC-{n:02}", name=f"磅秤 {n:02}") for n in range(1, 11))
+        db.session.commit()
+        rows = select(Scale.__table__).order_by(Scale.id)
+        original = db.session.execute(rows).all()
+        db.session.remove()
+
+        assert upgrade_schema(db.engine) == LATEST_VERSION
+        expanded = db.session.execute(rows).all()
+        assert expanded[:10] == original
+        assert [(r.code, r.name) for r in expanded] == [
+            (f"SC-{n:02}", f"磅秤 {n:02}") for n in range(1, 32)
+        ]
+        assert len({r.qr_token for r in expanded}) == 31
+        db.session.remove()
+        assert upgrade_schema(db.engine) == LATEST_VERSION
+        assert db.session.execute(rows).all() == expanded
 
 
 def _devices(app, *roles):

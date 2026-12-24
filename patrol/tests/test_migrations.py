@@ -221,7 +221,7 @@ def test_fresh_database_and_idempotent_upgrade(engine):
     assert inspect(engine).has_table("patrol_scales")
     assert inspect(engine).has_table("patrol_scale_events")
     with engine.connect() as connection:
-        assert connection.exec_driver_sql("SELECT COUNT(*) FROM patrol_scales").scalar_one() == 10
+        assert connection.exec_driver_sql("SELECT COUNT(*) FROM patrol_scales").scalar_one() == 31
         assert connection.exec_driver_sql("SELECT COUNT(*) FROM patrol_scale_events").scalar_one() == 0
     assert inspect(engine).has_table("patrol_pest_records")
     assert inspect(engine).has_table("patrol_pest_photos")
