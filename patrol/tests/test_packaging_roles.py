@@ -6,7 +6,7 @@ import pytest
 from account_roles import account_role_choice, can_access_scales, can_view_scale_status, role_label
 from i18n import translate
 from models import DeviceBinding, User, db
-from scale_models import seed_scales
+from scale_models import Scale, seed_scales
 from test_app import PASSWORD, application, login, seeded
 from test_frontend_navigation import Anchors, mobile_links
 from test_general_manager_role import assign
@@ -26,6 +26,9 @@ def management(application, seeded):
     ("packaging_line", "包裝產線", "vi", False),
     ("packaging_admin", "包裝行政", "zh-Hant", True),
     ("packaging_admin", "包裝行政", "vi", True),
+    ("packaging_supervisor", "包裝主管", "zh-Hant", True),
+    ("packaging_supervisor", "包裝主管", "vi", True),
+    ("packaging_supervisor", "包裝主管", "id", True),
 ])
 def test_packaging_login_password_setup_binding_and_navigation(application, management, role, label, language, may_view):
     assert f'<option value="{role}">{label}</option>' in management.get("/admin/users").text
@@ -78,7 +81,7 @@ def test_packaging_login_password_setup_binding_and_navigation(application, mana
         if path == "/scales/status":
             allowed.add(urlsplit(sheet_url).path)
             assert [a.get("href") for a in Anchors(page.text).links].count(sheet_url) == 1
-            assert ("Dữ liệu đám mây" if language == "vi" else "雲端資料") in page.text
+            assert translate("雲端資料", language) in page.text
             assert "data-edit-scale" not in page.text and "scale-editor" not in page.text
         else:
             assert sheet_url not in page.text
@@ -97,11 +100,12 @@ def test_packaging_login_password_setup_binding_and_navigation(application, mana
     assert dest.path == "/login" and parse_qs(dest.query)["next"] == ["/scales/"]
 
 
-def test_packaging_role_changes_invalidate_sessions_and_block_other_workspaces(application, management, seeded):
+@pytest.mark.parametrize("role", ["packaging_admin", "packaging_supervisor"])
+def test_packaging_role_changes_invalidate_sessions_and_block_other_workspaces(application, management, seeded, role):
     user = seeded["inspector"]
     staff = application.test_client()
     login(staff)
-    assert assign(management, user, "packaging_admin").status_code == 302
+    assert assign(management, user, role).status_code == 302
     assert urlsplit(staff.get("/dashboard").location).path == "/login"
     assert login(staff, next="/scales/status?panel=1").location == "/scales/status"
     for path in ("/dashboard", "/ready", "/records", "/records/export", "/issues", "/missed",
@@ -120,6 +124,29 @@ def test_packaging_role_changes_invalidate_sessions_and_block_other_workspaces(a
     assert urlsplit(staff.get("/scales/").location).path == "/login"
     assert login(staff, next="/scales/").location == "/dashboard"
     assert staff.get("/scales/").status_code == 403
+
+
+def test_supervisor_with_no_password_change_still_needs_device_approval(application, management, seeded):
+    user = seeded["inspector"]
+    assert assign(management, user, "packaging_supervisor").status_code == 302
+    assert not user.must_change_password
+    staff = application.test_client()
+    assert login(staff).location == "/scales/status"
+    assert "包裝主管" in staff.get("/scales/status").text
+    scale = db.session.scalar(db.select(Scale).order_by(Scale.id))
+    label = {"label": f"/scales/tag/{scale.qr_token}"}
+    assert staff.post("/scales/scan", data=label).location == "/devices"
+    assert staff.post("/devices/request", data={"label": "測試裝置"}).status_code == 302
+    binding = db.session.scalar(db.select(DeviceBinding).where(DeviceBinding.user_id == user.id))
+    assert binding.status == "pending"
+    assert staff.post("/scales/scan", data=label).location == "/devices"
+    assert staff.post(f"/admin/devices/{binding.id}/approve").status_code == 403
+    assert management.post(f"/admin/devices/{binding.id}/approve").status_code == 302
+    assert staff.post("/scales/scan", data=label).location == "/scales/"
+    with staff.session_transaction() as session:
+        ticket = session["scale_scan"]["id"]
+    assert staff.post("/scales/action", data={"ticket_id": ticket, "action": "borrow"}).status_code == 303
+    assert scale.borrower_id == user.id
 
 
 def test_scales_are_visible_to_system_admin_but_hidden_from_unrelated_roles(application, management, seeded):

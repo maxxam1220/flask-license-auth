@@ -178,5 +178,5 @@ def test_forwarded_https_login_and_equipment_scan_from_rendered_forms(applicatio
     opened = client.post("/scales/scan", headers=headers, data={
         "label": "/scales/tag/" + scale.qr_token, "csrf_token": token(board)})
     assert opened.status_code == 303
-    assert "SC-01" in client.get(opened.location, headers=headers).text
+    assert "磅秤1-1" in client.get(opened.location, headers=headers).text
     assert db.session.query(ScaleEvent).count() == 0

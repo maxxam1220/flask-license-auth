@@ -22,7 +22,10 @@
     {% for scale in scales %}
       <li class="scales-card scales-{{ scale.state }}" data-scale-state="{{ scale.state }}">
         <div class="scales-identity">
-          <div><strong>{{ scale.code }}</strong><span>{{ scale.display_name }}</span></div>
+          <div>
+            <strong>{{ scale.heading }}</strong>
+            {% if not scale.numbered %}<span>{{ scale.display_name }}</span>{% endif %}
+          </div>
           {% if is_patrol_admin %}
             <button type="button" class="scales-edit" aria-haspopup="dialog" aria-controls="scale-editor"
                     data-edit-scale="{{ scale.id }}" data-version="{{ scale.version }}"

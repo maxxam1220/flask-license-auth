@@ -1,6 +1,7 @@
 {
   "包裝產線": {"vi":"Nhân viên dây chuyền đóng gói","id":"Staf lini pengemasan"},
   "包裝行政": {"vi":"Nhân viên hành chính đóng gói","id":"Staf administrasi pengemasan"},
+  "包裝主管": {"vi":"Giám sát đóng gói","id":"Pengawas pengemasan"},
   "磅秤管理": {"vi":"Quản lý cân","id":"Pengelolaan timbangan"},
   "借用與歸還": {"vi":"Mượn và trả cân","id":"Pinjam dan kembalikan"},
   "磅秤狀態": {"vi":"Trạng thái cân","id":"Status timbangan"},

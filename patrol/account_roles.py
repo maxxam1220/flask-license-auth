@@ -20,10 +20,12 @@ ACCOUNT_CHOICES = {
     "production_worker": AccountChoice("製造報工員", "production_worker", None),
     "packaging_line": AccountChoice("包裝產線", "packaging_line", None),
     "packaging_admin": AccountChoice("包裝行政", "packaging_admin", None),
+    "packaging_supervisor": AccountChoice("包裝主管", "packaging_supervisor", None),
     "admin": AccountChoice("系統管理員", "admin", None),
 }
 ACCOUNT_ROLE_LABELS = {key: choice.label for key, choice in ACCOUNT_CHOICES.items()}
 _CHOICE_KEYS = {(c.role, c.category, c.manager_title, c.engineering_title): key for key, c in ACCOUNT_CHOICES.items()}
+_PACKAGING_STATUS_ROLES = ("packaging_admin", "packaging_supervisor")
 
 
 def is_production_worker(user):
@@ -35,7 +37,7 @@ def is_quality_auditor(user):
 
 
 def is_packaging_user(user):
-    return bool(user and user.role in ("packaging_line", "packaging_admin"))
+    return bool(user and (user.role == "packaging_line" or user.role in _PACKAGING_STATUS_ROLES))
 
 
 def can_access_scales(user):
@@ -43,7 +45,7 @@ def can_access_scales(user):
 
 
 def can_view_scale_status(user):
-    return bool(user and user.role in ("admin", "packaging_admin"))
+    return bool(user and (user.role == "admin" or user.role in _PACKAGING_STATUS_ROLES))
 
 
 def account_role_choice(account):

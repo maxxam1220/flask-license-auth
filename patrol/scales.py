@@ -14,9 +14,9 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm.exc import StaleDataError
 
 from account_roles import can_access_scales, can_view_scale_status
-from i18n import t
+from i18n import get_locale, t
 from models import AuditLog, DeviceBinding, TAIPEI, db
-from scale_models import Scale, ScaleEvent
+from scale_models import Scale, ScaleEvent, scale_name
 from scale_sync import notify_scale_sync
 
 
@@ -78,7 +78,17 @@ class ScaleView:
     remaining: int
 
     @property
+    def numbered(self):
+        return self.name == scale_name(self.code)
+
+    @property
+    def heading(self):
+        return self.display_name if self.numbered else self.code
+
+    @property
     def display_name(self):
+        if self.numbered and get_locale() != "zh-Hant":
+            return t("磅秤 {number}", number=self.code)
         if re.fullmatch(r"磅秤 [0-9]{2}", self.name):
             return t("磅秤 {number}", number=self.name[-2:])
         return self.name
@@ -191,9 +201,9 @@ def action():
         scale.charging_until = None
 
     ready_at = now + CHARGE if returning else None
-    code = scale.code
+    heading = _view(scale, now).heading
     db.session.add(ScaleEvent(
-        submission_id=ticket["id"], action=actions[0], scale_id=scale.id, scale_number=code,
+        submission_id=ticket["id"], action=actions[0], scale_id=scale.id, scale_number=scale.code,
         scale_name=scale.name, borrower_id=scale.borrower_id, borrower_username=scale.borrower_username,
         borrower_name=scale.borrower_name, actor_id=user.id, actor_username=user.username, actor_name=user.display_name,
         created_at=now, borrowed_at=scale.borrowed_at, charging_until=ready_at,
@@ -215,9 +225,9 @@ def action():
     notify_scale_sync()
     if returning:
         local = ready_at.replace(tzinfo=timezone.utc).astimezone(TAIPEI)
-        flash(t("{code} 已歸還，請接上充電器。預計 {time} 充滿。", code=code, time=f"{local:%m/%d %H:%M:%S}"), "success")
+        flash(t("{code} 已歸還，請接上充電器。預計 {time} 充滿。", code=heading, time=f"{local:%m/%d %H:%M:%S}"), "success")
     else:
-        flash(t("已借用 {code}。歸還時請再次掃描同一台磅秤。", code=code), "success")
+        flash(t("已借用 {code}。歸還時請再次掃描同一台磅秤。", code=heading), "success")
     return redirect(url_for(".home"), code=303)
 
 
@@ -248,6 +258,9 @@ def edit():
     if not scale:
         abort(404)
     code, name = request.form["code"].strip().upper(), request.form["name"].strip()
+    # Keep the default name in sync on code-only edits. Explicit names take precedence.
+    if name == scale.name == scale_name(scale.code):
+        name = scale_name(code)
     if (not 1 <= len(code) <= 30 or not 1 <= len(name) <= 80
             or not code.isprintable() or not name.isprintable()):
         flash("編號限 1 至 30 字，名稱限 1 至 80 字，請勿使用控制字元。", "error")

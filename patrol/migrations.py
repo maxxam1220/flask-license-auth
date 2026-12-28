@@ -19,7 +19,7 @@ from models import (AuditLog, Inspection, InspectionIssue, InspectionPhoto, Issu
 from safety_leave import SafetyLeaveExclusion
 from production_models import ProductionJob, ProductionRun
 from pest_models import PestPhoto, PestRecord
-from scale_models import Scale, ScaleEvent, scale_defaults, seed_scales
+from scale_models import Scale, ScaleEvent, seed_scales
 
 
 LATEST_VERSION = 26
@@ -185,7 +185,7 @@ def _expand_scale_register(connection):
     if not codes or len(codes) >= 31:
         return
     used = {code.upper() for code in codes}
-    candidates = (scale_defaults(n) for n in range(11, 32))
+    candidates = ({"code": f"SC-{n:02}", "name": f"磅秤 {n:02}"} for n in range(11, 32))
     additions = [row for row in candidates if row["code"] not in used]
     if additions:
         connection.execute(Scale.__table__.insert(), additions[:31 - len(codes)])

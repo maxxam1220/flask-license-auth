@@ -12,6 +12,7 @@ from models import DeviceBinding, SchemaVersion, User, db
 from scale_models import Scale, ScaleEvent
 from scales import CHANGED
 from test_postgres_features import postgres_app
+from test_scales import REGISTER_CODES
 
 
 def test_postgres_v24_adds_only_scale_tables_and_initializes_labels_once(postgres_app):
@@ -29,10 +30,10 @@ def test_postgres_v24_adds_only_scale_tables_and_initializes_labels_once(postgre
         assert set(inspect(db.engine).get_table_names()) == before | {"patrol_scales", "patrol_scale_events"}
         assert db.session.get(User, original).display_name == "原巡檢員"
         assert db.session.get(SchemaVersion, LATEST_VERSION)
-        items = db.session.scalars(select(Scale).order_by(Scale.code)).all()
-        assert [item.code for item in items] == [f"SC-{n:02}" for n in range(1, 32)]
+        items = db.session.scalars(select(Scale).order_by(Scale.id)).all()
+        assert [(item.code, item.name) for item in items] == [(code, f"磅秤{code}") for code in REGISTER_CODES]
         labels = [item.qr_token for item in items]
-        assert len(set(labels)) == 31 and all(len(token) == 32 for token in labels)
+        assert len(set(labels)) == 32 and all(len(token) == 32 for token in labels)
         items[0].code, items[0].name = "CUSTOM", "包裝線甲"
         db.session.commit()
         db.session.remove()

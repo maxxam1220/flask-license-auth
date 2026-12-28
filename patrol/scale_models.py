@@ -58,16 +58,23 @@ class ScaleEvent(db.Model):
     )
 
 
-DEFAULT_SCALE_COUNT = 31
+# Column order of the packaging equipment register, including a fifth scale
+# on line 6 and three separate units for mesh bags.
+SCALE_CODES = tuple(
+    f"{line}-{position}"
+    for line, count in (("1", 4), ("2", 4), ("3", 4), ("4", 4),
+                        ("5", 4), ("6", 5), ("7", 4), ("網袋", 3))
+    for position in range(1, count + 1)
+)
 
 
-def scale_defaults(number):
-    return {"code": f"SC-{number:02}", "name": f"磅秤 {number:02}"}
+def scale_name(code):
+    return f"磅秤{code}"
 
 
 def seed_scales(connection):
     """Initialize an empty register once. Renaming a scale must never recreate it."""
     if connection.scalar(select(Scale.id).limit(1)) is None:
         connection.execute(Scale.__table__.insert(), [
-            scale_defaults(n) for n in range(1, DEFAULT_SCALE_COUNT + 1)
+            {"code": code, "name": scale_name(code)} for code in SCALE_CODES
         ])

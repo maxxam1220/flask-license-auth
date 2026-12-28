@@ -11,6 +11,18 @@ from scales import CHARGE, TICKET_SECONDS
 from test_app import FIXED_NOW, actors_only, application, approve_browser, login
 
 
+REGISTER_CODES = [
+    "1-1", "1-2", "1-3", "1-4",
+    "2-1", "2-2", "2-3", "2-4",
+    "3-1", "3-2", "3-3", "3-4",
+    "4-1", "4-2", "4-3", "4-4",
+    "5-1", "5-2", "5-3", "5-4",
+    "6-1", "6-2", "6-3", "6-4", "6-5",
+    "7-1", "7-2", "7-3", "7-4",
+    "網袋-1", "網袋-2", "網袋-3",
+]
+
+
 @pytest.fixture
 def register(application, actors_only):
     for key in ("inspector", "colleague"):
@@ -50,11 +62,13 @@ def test_own_loans_scan_required_and_eight_hour_boundary(application, register, 
     first = scan(client, tags[0])
     page = client.get("/scales/").text
     assert first in page and 'name="action" value="borrow"' in page and tags[0] not in page
+    assert '<h2 id="scale-code">磅秤1-1</h2>' in page and 'class="scales-name"' not in page
     assert submit(client, first).status_code == 303
     assert submit(client, first, "return").status_code == 403
     assert submit(client, scan(client, tags[1])).status_code == 303
     page = client.get("/scales/").text
-    assert all(code in page for code in ("SC-01", "SC-02")) and "SC-03" not in page
+    assert "磅秤1-1" in page and "磅秤1-2" in page and "磅秤1-3" not in page
+    assert ">1-1<" not in page and ">1-2<" not in page
     assert "/scales/action" not in page
     returned = FIXED_NOW + timedelta(hours=2)
     monkeypatch.setitem(application.extensions, "scales_now_utc", lambda: returned)
@@ -89,7 +103,7 @@ def test_privacy_and_assisted_return_preserve_both_actors(application, register)
     borrower = connected(application, owner)
     other = connected(application, colleague)
     assert submit(borrower, scan(borrower, tags[0])).status_code == 303
-    assert "SC-01" not in other.get("/scales/").text
+    assert "磅秤1-1" not in other.get("/scales/").text
     ticket = scan(other, tags[0])
     html = other.get("/scales/").text
     assert owner.display_name not in html and "/scales/action" not in html and "借出中" in html
@@ -99,12 +113,14 @@ def test_privacy_and_assisted_return_preserve_both_actors(application, register)
     colleague.role, colleague.ui_language = "packaging_admin", "vi"
     db.session.commit()
     board = other.get("/scales/status").text
-    assert "Inspector Alpha" in board and "Đang cho mượn" in board and "Cân 01" in board
+    assert "Inspector Alpha" in board and "Đang cho mượn" in board and "Cân 1-1" in board
+    assert "磅秤1-1" not in board and ">1-1<" not in board
     assert "/scales/action" not in board and "/scales/tag/" not in board and "/scales/edit" not in board
     assert f'href="{application.config["SCALE_SHEET_URL"]}"' in board and "Dữ liệu đám mây" in board
     assert "/scales/labels" not in board and "data-edit-scale" not in board
     ticket = scan(other, tags[0])
-    assert "Trả hộ và sạc cân" in other.get("/scales/").text
+    page = other.get("/scales/").text
+    assert "Trả hộ và sạc cân" in page and '<h2 id="scale-code">Cân 1-1</h2>' in page
     assert submit(other, ticket, "return").status_code == 303
     loan, receipt = db.session.scalars(select(ScaleEvent).order_by(ScaleEvent.id)).all()
     assert receipt.borrower_name == loan.borrower_name == "Inspector Alpha"
@@ -132,15 +148,15 @@ def test_status_cards_keep_order_and_permissions_across_refreshes(application, r
         if panel:
             assert "<html" not in page and "data-qr-start" not in page
         rows = re.findall(r'<li\b[^>]*data-scale-state="([^"]+)"[^>]*>(.*?)</li>', page, re.S)
-        assert len(rows) == 31
-        for number, (_, card) in enumerate(rows, 1):
-            assert f"SC-{number:02}" in card
+        assert len(rows) == len(REGISTER_CODES) == 32
+        for code, (_, card) in zip(REGISTER_CODES, rows):
+            assert card.count(f">磅秤{code}<") == 1 and f">{code}<" not in card
             assert ("data-edit-scale" in card) == (client is admin)
         return rows
 
     for viewer in (office, admin):
         board = cards(viewer)
-        assert [state for state, _ in board] == ["borrowed"] + ["available"] * 29 + ["borrowed"]
+        assert [state for state, _ in board] == ["borrowed"] + ["available"] * 30 + ["borrowed"]
         assert "Inspector Alpha" in board[0][1] and "12:00" in board[0][1]
         assert "Inspector Bravo" in board[-1][1] and "12:00" in board[-1][1]
 
@@ -164,7 +180,8 @@ def test_forged_replaced_expired_and_revoked_scan_tickets(application, register,
     login(client)
     assert client.post("/scales/scan", data={"label": tags[0]}).location == "/devices"
     binding = approve_browser(client, users["inspector"])
-    for value in (tags[0] + "?id=1", "/scales/tag/SC-01", [tags[0], tags[0]], "https://other.test" + tags[0]):
+    for value in (tags[0] + "?id=1", "/scales/tag/SC-01", "/scales/tag/1-1",
+                  [tags[0], tags[0]], "https://other.test" + tags[0]):
         assert client.post("/scales/scan", data={"label": value}).status_code == 400
     assert client.post("/scales/scan", data={"label": "/scales/tag/" + "A" * 32}).status_code == 404
     old, active = scan(client, tags[0]), scan(client, tags[1])
@@ -199,15 +216,21 @@ def test_print_all_scale_qr_labels_ten_per_a4_sheet(application, register):
     admin = connected(application, users["manager"])
     response = admin.get("/scales/labels")
     assert response.status_code == 200 and "no-store" in response.headers["Cache-Control"]
-    assert "A4" in response.text and "列印 31 張標籤" in response.text
+    assert "A4" in response.text and "列印 32 張標籤" in response.text
     pages = re.findall(r'<section class="scales-sheet">(.*?)</section>', response.text, re.S)
-    assert [page.count('class="scales-label"') for page in pages] == [10, 10, 10, 1]
-    codes = re.findall(r'alt="(SC-\d+) QR Code"', response.text)
-    assert codes == [f"SC-{n:02}" for n in range(1, 32)]
+    assert [page.count('class="scales-label"') for page in pages] == [10, 10, 10, 2]
+    codes = re.findall(r'alt="([^"]+) QR Code"', response.text)
+    assert codes == REGISTER_CODES
+    articles = re.findall(r'<article class="scales-label">(.*?)</article>', response.text, re.S)
+    assert len(articles) == 32
+    for code, article in zip(REGISTER_CODES, articles):
+        assert article.count(f">磅秤{code}<") == 1 and f">{code}<" not in article
     images = re.findall(r'src="data:image/png;base64,([^"]+)"', response.text)
-    assert len(images) == len(set(images)) == len(tags) == len(set(tags)) == 31
+    assert len(images) == len(set(images)) == len(tags) == len(set(tags)) == 32
     assert submit(admin, scan(admin, tags[-1])).status_code == 303
-    assert "SC-31" in admin.get("/scales/").text
+    assert "磅秤網袋-3" in admin.get("/scales/").text
+    last_loan = db.session.scalar(select(ScaleEvent))
+    assert (last_loan.scale_number, last_loan.scale_name) == ("網袋-3", "磅秤網袋-3")
 
 
 def test_rename_preserves_tokens_and_history(application, register):
@@ -218,12 +241,20 @@ def test_rename_preserves_tokens_and_history(application, register):
     def save(code, name):
         return admin.post("/scales/edit", data={"scale_id": first.id, "version": first.version,
                                                 "code": code, "name": name}, follow_redirects=True)
-    assert "磅秤編號已使用" in save("sc-02", "Test").text
+    assert "磅秤編號已使用" in save("1-2", "Test").text
     assert "請勿使用控制字元" in save("", "Test").text
-    assert "PACK-09" in save("pack-09", "包裝甲").text
+    assert "磅秤1-5" in save("1-5", first.name).text
+    assert (first.code, first.name) == ("1-5", "磅秤1-5")
+    assert "包裝甲" in save("pack-08", "包裝甲").text
+    board = save("pack-09", first.name).text
+    assert ">PACK-09<" in board and ">包裝甲<" in board
     assert first.code == "PACK-09" and first.name == "包裝甲" and first.borrower_id == users["manager"].id
     assert db.session.scalar(select(AuditLog.id).where(AuditLog.action == "scale_updated"))
-    assert db.session.scalar(select(ScaleEvent)).scale_number == "SC-01"
-    assert submit(admin, scan(admin, tags[0]), "return").status_code == 303
+    loan = db.session.scalar(select(ScaleEvent))
+    assert (loan.scale_number, loan.scale_name) == ("1-1", "磅秤1-1")
+    ticket = scan(admin, tags[0])
+    page = admin.get("/scales/").text
+    assert '<h2 id="scale-code">PACK-09</h2>' in page and '<p class="scales-name">包裝甲</p>' in page
+    assert submit(admin, ticket, "return").status_code == 303
     assert "08:00:00" in admin.get("/scales/status").text
     assert first.borrower_id is None and first.charging_until is not None
