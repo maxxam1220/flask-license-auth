@@ -134,10 +134,16 @@ def test_privacy_and_assisted_return_preserve_both_actors(application, register)
     assert "Đang sạc" in board and "08:00:00" in board and "Inspector Alpha" not in board
 
 
-def test_line_colleague_can_return_by_scan_without_seeing_owner(application, register, monkeypatch):
+@pytest.mark.parametrize("language,borrowed,button,title,question", [
+    ("vi", "Đang cho mượn", "Trả hộ và sạc cân", "Xác nhận trả cân hộ", "trả Cân 1-1 hộ đồng nghiệp"),
+    ("id", "Dipinjam", "Kembalikan untuk rekan kerja dan isi daya",
+     "Konfirmasi pengembalian untuk rekan kerja", "Kembalikan Timbangan 1-1 untuk rekan kerja"),
+], ids=["vi", "id"])
+def test_line_colleague_can_return_by_scan_without_seeing_owner(
+        application, register, monkeypatch, language, borrowed, button, title, question):
     users, tags = register
     owner, colleague = users["inspector"], users["colleague"]
-    colleague.ui_language = "vi"
+    colleague.ui_language = language
     db.session.commit()
     borrower = connected(application, owner)
     other = connected(application, colleague)
@@ -149,8 +155,8 @@ def test_line_colleague_can_return_by_scan_without_seeing_owner(application, reg
     monkeypatch.setitem(application.extensions, "scales_now_utc", lambda: returned)
     ticket = scan(other, tags[0])
     page = other.get("/scales/").text
-    assert "Đang cho mượn" in page and "Trả hộ và sạc cân" in page
-    assert 'data-confirm-title="Xác nhận trả cân hộ"' in page and "trả Cân 1-1 hộ đồng nghiệp" in page
+    assert borrowed in page and button in page
+    assert f'data-confirm-title="{title}"' in page and question in page
     assert owner.display_name not in page and "/scales/status" not in page and "docs.google.com" not in page
     assert submit(other, ticket, "return").status_code == 303
     assert submit(other, ticket, "return").status_code == 403
@@ -262,6 +268,7 @@ def test_print_all_scale_qr_labels_ten_per_a4_sheet(application, register):
     assert len(articles) == 32
     for code, article in zip(REGISTER_CODES, articles):
         assert article.count(f">磅秤{code}<") == 1 and f">{code}<" not in article
+        assert all(text in article for text in ("借用／歸還", "Mượn / Trả", "Pinjam / Kembalikan", "SCAN"))
     images = re.findall(r'src="data:image/png;base64,([^"]+)"', response.text)
     assert len(images) == len(set(images)) == len(tags) == len(set(tags)) == 32
     assert submit(admin, scan(admin, tags[-1])).status_code == 303

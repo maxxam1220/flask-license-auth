@@ -24,8 +24,10 @@ def management(application, seeded):
 
 @pytest.mark.parametrize("role,label,language,may_view", [
     ("packaging_line", "包裝產線", "vi", False),
+    ("packaging_line", "包裝產線", "id", False),
     ("packaging_admin", "包裝行政", "zh-Hant", True),
     ("packaging_admin", "包裝行政", "vi", True),
+    ("packaging_admin", "包裝行政", "id", True),
     ("packaging_supervisor", "包裝主管", "zh-Hant", True),
     ("packaging_supervisor", "包裝主管", "vi", True),
     ("packaging_supervisor", "包裝主管", "id", True),

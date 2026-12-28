@@ -28,7 +28,10 @@
               {% if not scale.numbered %}
                 <span{% if scale.name|length > 32 %} class="scales-long-name"{% endif %}>{{ scale.name }}</span>
               {% endif %}
-              <small><span lang="zh-Hant">借用／歸還</span> · <span lang="vi">Mượn / Trả</span><br>SCAN</small>
+              <small>
+                <span lang="zh-Hant">借用／歸還</span> · <span lang="vi">Mượn / Trả</span><br>
+                <span lang="id">Pinjam / Kembalikan</span><br>SCAN
+              </small>
             </div>
             <img width="160" height="160" src="{{ qr_data(scale.id) }}" alt="{{ scale.code }} QR Code">
           </article>

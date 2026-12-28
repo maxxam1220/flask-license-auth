@@ -8,7 +8,7 @@
   "此帳號沒有磅秤管理權限。": {"vi":"Tài khoản này không có quyền quản lý cân.","id":"Akun ini tidak berhak mengelola timbangan."},
   "請先完成手機綁定，核准後再用上方 SCAN 掃描磅秤。": {"vi":"Liên kết điện thoại trước. Sau khi được duyệt, nhấn SCAN ở trên để quét mã cân.","id":"Tautkan ponsel terlebih dahulu. Setelah disetujui, ketuk SCAN di atas untuk memindai timbangan."},
   "找不到這張磅秤標籤，請聯絡系統管理員。": {"vi":"Không tìm thấy nhãn cân này. Vui lòng liên hệ quản trị viên.","id":"Label timbangan tidak ditemukan. Hubungi administrator sistem."},
-  "磅秤尚在充電，充滿 8 小時後才能借用。": {"vi":"Cân đang sạc. Chỉ có thể mượn sau khi sạc đủ 8 giờ.","id":"Timbangan sedang diisi daya. Tunggu hingga pengisian selesai selama 8 jam."},
+  "磅秤尚在充電，充滿 8 小時後才能借用。": {"vi":"Cân đang sạc. Chỉ có thể mượn sau khi sạc đủ 8 giờ.","id":"Timbangan sedang diisi daya. Timbangan baru bisa dipinjam setelah diisi daya selama 8 jam."},
   "{code} 已歸還，請接上充電器。預計 {time} 充滿。": {"vi":"Đã trả {code}. Hãy cắm sạc. Dự kiến sạc đầy lúc {time}.","id":"{code} dikembalikan. Sambungkan pengisi daya. Diperkirakan penuh pada {time}."},
   "已借用 {code}。歸還時請再次掃描同一台磅秤。": {"vi":"Đã mượn {code}. Khi trả, hãy quét lại mã trên chính cân đó.","id":"Berhasil meminjam {code}. Pindai ulang timbangan yang sama saat mengembalikan."},
   "此帳號無法查看全部磅秤狀態。": {"vi":"Tài khoản này không có quyền xem trạng thái tất cả các cân.","id":"Akun ini tidak dapat melihat status semua timbangan."},
