@@ -3132,10 +3132,6 @@ def create_app(config=None):
             from catalog_general import preflight_general_catalog, import_general_catalog
             preflight_general_catalog(db.engine)
         upgrade_schema(db.engine)
-        launch = os.environ.pop("PACKAGING_LAUNCH_ONCE", "")
-        if launch and launch != "disabled":
-            from packaging_launch import activate
-            click.echo("Packaging launch: " + activate(db.engine, launch))
         if os.environ.get("IMPORT_SAFETY_POINTS") == "1":
             from catalog import import_safety_catalog
             import_safety_catalog(apply=True)
