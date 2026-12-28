@@ -4,6 +4,7 @@ from datetime import timedelta
 from threading import Barrier
 from uuid import uuid4
 
+import pytest
 from sqlalchemy import inspect, select
 
 from app import hash_device_token
@@ -120,9 +121,11 @@ def _compete(first, second, label, version, action):
     return tickets[outcomes.index("success")]
 
 
-def test_postgres_concurrent_borrow_then_return_only_record_each_winner(postgres_app):
-    clients, scale_id, label = _devices(postgres_app, "packaging_line", "packaging_line", "packaging_admin")
-    first, second, office = clients.values()
+@pytest.mark.parametrize("third_role", ["packaging_admin", "packaging_line"],
+                         ids=["owner-and-office", "two-line-coworkers"])
+def test_postgres_concurrent_borrow_then_return_only_record_each_winner(postgres_app, third_role):
+    clients, scale_id, label = _devices(postgres_app, "packaging_line", "packaging_line", third_role)
+    first, second, third = clients.values()
     borrowed = _compete(first, second, label, 1, "borrow")
     owner = borrowed["user"]
     with postgres_app.app_context():
@@ -133,13 +136,24 @@ def test_postgres_concurrent_borrow_then_return_only_record_each_winner(postgres
         assert event.actor_id == event.borrower_id == owner
         assert event.synced_at is None
 
-    returned = _compete(clients[owner], office, label, 2, "return")
+    if third_role == "packaging_line":
+        # The other loan contender and the third user both scan on behalf of the owner.
+        returners = [client for uid, client in clients.items() if uid != owner]
+    else:
+        returners = [clients[owner], third]
+    returned = _compete(*returners, label, 2, "return")
     with postgres_app.app_context():
         scale = db.session.get(Scale, scale_id)
         assert scale.version == 3 and scale.borrower_id is None and scale.borrowed_at is None
+        assert scale.borrower_username is None and scale.borrower_name is None
         loan, receipt = db.session.scalars(select(ScaleEvent).order_by(ScaleEvent.id)).all()
         assert (receipt.submission_id, receipt.action) == (returned["id"], "return")
         assert receipt.actor_id == returned["user"] and receipt.borrower_id == owner
+        assert (receipt.borrower_username, receipt.borrower_name) == (loan.borrower_username, loan.borrower_name)
+        actor = db.session.get(User, returned["user"])
+        assert (receipt.actor_username, receipt.actor_name) == (actor.username, actor.display_name)
+        if third_role == "packaging_line":
+            assert actor.role == "packaging_line" and actor.id != owner
         assert receipt.borrowed_at == loan.created_at
         assert scale.charging_until == receipt.charging_until == receipt.created_at + timedelta(hours=8)
 

@@ -25,52 +25,55 @@
     </section>
   {% elif scanned %}
     {% set returning = scanned.state == 'borrowed' %}
-    {% set assisting = returning and not scanned.mine and can_view_scale_status %}
+    {% set assisting = returning and not scanned.mine %}
     {% set charging = scanned.state == 'charging' %}
     {% set action_label = t('代為歸還／充電' if assisting else '歸還／充電' if returning else '借用') %}
     <section class="scales-panel scales-result" aria-labelledby="scale-code">
       <p class="scales-kicker">{{ icon('circle-check') }}{{ t('已掃描磅秤') }}</p>
       <h2 id="scale-code">{{ scanned.heading }}</h2>
       {% if not scanned.numbered %}<p class="scales-name">{{ scanned.display_name }}</p>{% endif %}
-      {% if returning and not scanned.mine and not can_view_scale_status %}
-        <p class="scales-blocked">{{ t('借出中') }} · {{ t('請由借用人或管理人員掃描歸還。') }}</p>
-      {% else %}
-        <form method="post" action="{{ url_for('scales.action') }}" data-scale-action
-              data-scan-seconds="{{ scan_seconds }}" data-remaining="{{ scanned.remaining }}"
-              {% if assisting %}data-confirm-title="{{ t('確認代為歸還') }}"
-              data-confirm="{{ t('確定代 {name} 歸還 {code} 並開始充電？', name=scanned.borrower, code=scanned.heading) }}"
-              data-confirm-label="{{ t('確認歸還') }}"{% endif %}>
-          {{ csrf() }}
-          <input type="hidden" name="ticket_id" value="{{ ticket_id }}">
-          <input type="hidden" name="action" value="{{ 'return' if returning else 'borrow' }}">
-          {% if returning %}
+      <form method="post" action="{{ url_for('scales.action') }}" data-scale-action
+            data-scan-seconds="{{ scan_seconds }}" data-remaining="{{ scanned.remaining }}"
+            {% if assisting %}
+            data-confirm-title="{{ t('確認代為歸還') }}"
+            data-confirm="{{ t('確定代 {name} 歸還 {code} 並開始充電？', name=scanned.borrower, code=scanned.heading)
+                             if scanned.borrower else t('確定代同事歸還 {code} 並開始充電？', code=scanned.heading) }}"
+            data-confirm-label="{{ t('確認歸還') }}"
+            {% endif %}>
+        {{ csrf() }}
+        <input type="hidden" name="ticket_id" value="{{ ticket_id }}">
+        <input type="hidden" name="action" value="{{ 'return' if returning else 'borrow' }}">
+        {% if returning %}
+          {% if assisting and not scanned.borrower %}
+            <p class="scales-blocked"><strong>{{ t('借出中') }}</strong> · {{ t('代還時，系統會記錄你為歸還人。') }}</p>
+          {% else %}
             <p class="scales-holder">{{ t('借用人') }}　<strong>{{ scanned.borrower if assisting else current_user.display_name }}</strong></p>
-            <p>{{ t('請先接上充電器，按下歸還後開始計時 8 小時。') }}</p>
-          {% elif charging %}
-            <p data-scale-ready>{{ t('預計充滿時間') }}　<time>{{ scanned.ready_at|localtime }}</time></p>
           {% endif %}
-          <button type="submit" class="button button-primary scales-action" {% if charging %}disabled{% endif %}
-                  data-ready-label="{{ action_label }}">
-            {% if charging %}
-              <span>{{ t('充電中') }} · {{ t('剩餘時間') }}</span>
-              <span class="scales-timer" data-scale-timer>{{ '%02d:%02d:%02d'|format(scanned.remaining // 3600, scanned.remaining // 60 % 60, scanned.remaining % 60) }}</span>
-            {% else %}
-              {{ action_label }}
-            {% endif %}
-          </button>
-          {% if charging and scanned.remaining >= scan_seconds %}
-            <p data-rescan-after-charge>{{ t('充滿後，請再用上方 SCAN 掃描一次。') }}</p>
+          <p>{{ t('請先接上充電器，按下歸還後開始計時 8 小時。') }}</p>
+        {% elif charging %}
+          <p data-scale-ready>{{ t('預計充滿時間') }}　<time>{{ scanned.ready_at|localtime }}</time></p>
+        {% endif %}
+        <button type="submit" class="button button-primary scales-action" {% if charging %}disabled{% endif %}
+                data-ready-label="{{ action_label }}">
+          {% if charging %}
+            <span>{{ t('充電中') }} · {{ t('剩餘時間') }}</span>
+            <span class="scales-timer" data-scale-timer>{{ '%02d:%02d:%02d'|format(scanned.remaining // 3600, scanned.remaining // 60 % 60, scanned.remaining % 60) }}</span>
+          {% else %}
+            {{ action_label }}
           {% endif %}
-          <p data-scan-expired role="status" hidden>{{ t('掃描已逾時，請使用上方 SCAN 重新掃描。') }}</p>
-        </form>
-      {% endif %}
+        </button>
+        {% if charging and scanned.remaining >= scan_seconds %}
+          <p data-rescan-after-charge>{{ t('充滿後，請再用上方 SCAN 掃描一次。') }}</p>
+        {% endif %}
+        <p data-scan-expired role="status" hidden>{{ t('掃描已逾時，請使用上方 SCAN 重新掃描。') }}</p>
+      </form>
     </section>
   {% else %}
     <section class="scales-panel scales-help">
       {{ icon('qr') }}
       <div>
         <h2>{{ t('借用與歸還') }}</h2>
-        <p>{{ t('請按上方 SCAN 掃描磅秤標籤，再按「借用」。歸還時請再次掃描同一台磅秤。') }}</p>
+        <p>{{ t('借用或歸還時，請按上方 SCAN 掃描磅秤標籤。代同事歸還時，請用自己的帳號掃描。') }}</p>
       </div>
     </section>
   {% endif %}

@@ -106,8 +106,11 @@ def test_privacy_and_assisted_return_preserve_both_actors(application, register)
     assert "磅秤1-1" not in other.get("/scales/").text
     ticket = scan(other, tags[0])
     html = other.get("/scales/").text
-    assert owner.display_name not in html and "/scales/action" not in html and "借出中" in html
-    assert submit(other, ticket, "return").status_code == 403
+    assert owner.display_name not in html and "借出中" in html and "代為歸還／充電" in html
+    assert "確定代同事歸還 磅秤1-1 並開始充電？" in html
+    assert 'name="action" value="borrow"' not in html
+    assert submit(other, ticket, "borrow").status_code == 303
+    assert db.session.query(ScaleEvent).count() == 1
     owner.display_name = "Updated name"
     owner.active = False
     colleague.role, colleague.ui_language = "packaging_admin", "vi"
@@ -121,6 +124,7 @@ def test_privacy_and_assisted_return_preserve_both_actors(application, register)
     ticket = scan(other, tags[0])
     page = other.get("/scales/").text
     assert "Trả hộ và sạc cân" in page and '<h2 id="scale-code">Cân 1-1</h2>' in page
+    assert "Trả Cân 1-1 hộ Inspector Alpha" in page
     assert submit(other, ticket, "return").status_code == 303
     loan, receipt = db.session.scalars(select(ScaleEvent).order_by(ScaleEvent.id)).all()
     assert receipt.borrower_name == loan.borrower_name == "Inspector Alpha"
@@ -128,6 +132,39 @@ def test_privacy_and_assisted_return_preserve_both_actors(application, register)
     assert receipt.borrower_id == owner.id
     board = other.get("/scales/status?panel=1").text
     assert "Đang sạc" in board and "08:00:00" in board and "Inspector Alpha" not in board
+
+
+def test_line_colleague_can_return_by_scan_without_seeing_owner(application, register, monkeypatch):
+    users, tags = register
+    owner, colleague = users["inspector"], users["colleague"]
+    colleague.ui_language = "vi"
+    db.session.commit()
+    borrower = connected(application, owner)
+    other = connected(application, colleague)
+    assert submit(borrower, scan(borrower, tags[0])).status_code == 303
+    assert "磅秤1-1" in borrower.get("/scales/").text
+    assert submit(other, "manual", "return").status_code == 403
+    assert other.get("/scales/status").status_code == 403
+    returned = FIXED_NOW + timedelta(days=1)
+    monkeypatch.setitem(application.extensions, "scales_now_utc", lambda: returned)
+    ticket = scan(other, tags[0])
+    page = other.get("/scales/").text
+    assert "Đang cho mượn" in page and "Trả hộ và sạc cân" in page
+    assert 'data-confirm-title="Xác nhận trả cân hộ"' in page and "trả Cân 1-1 hộ đồng nghiệp" in page
+    assert owner.display_name not in page and "/scales/status" not in page and "docs.google.com" not in page
+    assert submit(other, ticket, "return").status_code == 303
+    assert submit(other, ticket, "return").status_code == 403
+    assert "磅秤1-1" not in borrower.get("/scales/").text
+    loan, receipt = db.session.scalars(select(ScaleEvent).order_by(ScaleEvent.id)).all()
+    assert receipt.action == "return" and receipt.borrowed_at == loan.created_at
+    assert (receipt.borrower_id, receipt.borrower_username, receipt.borrower_name) == (
+        owner.id, owner.username, owner.display_name)
+    assert (receipt.actor_id, receipt.actor_username, receipt.actor_name) == (
+        colleague.id, colleague.username, colleague.display_name)
+    assert receipt.charging_until == returned.replace(tzinfo=None) + timedelta(hours=8)
+    cooling = scan(other, tags[0])
+    assert "08:00:00" in other.get("/scales/").text
+    assert submit(other, cooling, "borrow").status_code == 409
 
 
 def test_status_cards_keep_order_and_permissions_across_refreshes(application, register, monkeypatch):

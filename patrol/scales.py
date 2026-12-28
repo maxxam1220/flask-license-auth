@@ -189,8 +189,6 @@ def action():
     if returning:
         if state != "borrowed":
             return _conflict()
-        if scale.borrower_id != user.id and not can_view_scale_status(user):
-            abort(403, description="只能歸還自己借用的磅秤。")
     else:
         if state == "charging":
             abort(409, description="磅秤尚在充電，充滿 8 小時後才能借用。")
@@ -202,6 +200,8 @@ def action():
 
     ready_at = now + CHARGE if returning else None
     heading = _view(scale, now).heading
+    # A colleague may return this unit. Record the original borrower and
+    # the signed-in operator before clearing the loan.
     db.session.add(ScaleEvent(
         submission_id=ticket["id"], action=actions[0], scale_id=scale.id, scale_number=scale.code,
         scale_name=scale.name, borrower_id=scale.borrower_id, borrower_username=scale.borrower_username,
