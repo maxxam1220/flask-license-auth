@@ -651,6 +651,71 @@ def test_split_rejects_mixed_data_and_invalid_yield_before_writing(split_target)
     assert not api.batches
 
 
+def trim_semi_tab(tab):
+    tab.width = tab.sheet["properties"]["gridProperties"]["columnCount"] = 13
+    for row in tab.grid:
+        del row[13:]
+
+
+def test_blank_legacy_columns_can_be_removed_without_rewriting_sorted_materials(split_target):
+    client, api, semi = split_target
+    rows = [OPEN, MATERIAL, MATERIAL]
+    assert client.sync([THIRD], rows)
+    marker, = semi.sheet["developerMetadata"]
+    assert json.loads(marker["metadataValue"]).get("version", 1) == 1
+    semi.grid[1], semi.grid[3] = semi.grid[3], semi.grid[1]
+    semi.grid[1][1]["note"] = "排序後保留"
+    trim_semi_tab(semi)
+    before = deepcopy(semi.grid)
+    assert client.sync([THIRD], rows)
+    assert [list(op) for op in api.batches[-1]] == [["updateDeveloperMetadata"]]
+    assert semi.grid == before
+    assert json.loads(marker["metadataValue"])["version"] == 2
+    assert not client.sync([THIRD], rows)
+    # A later manual N column belongs to the user, even if it has the former title.
+    semi.sheet["properties"]["gridProperties"]["columnCount"] += 1
+    for row in semi.grid:
+        row.append(value("自行記錄"))
+    semi.grid[0][13] = value("舊版生產數量")
+    assert client.sync([THIRD], [*rows, OPEN])
+    assert semi.grid[4][6]["userEnteredValue"]["numberValue"] == 20
+    assert semi.grid[4][7]["userEnteredFormat"]["numberFormat"]["type"] == "PERCENT"
+    assert client.sync([THIRD], [*rows, MATERIAL])
+    assert semi.grid[4][10] == value("瓶")
+    assert semi.grid[4][12]["userEnteredFormat"]["numberFormat"]["pattern"] == "[h]:mm:ss"
+    assert client.sync([THIRD], [])
+    assert semi.grid[1][13] == value("自行記錄") and not client.sync([THIRD], [])
+
+
+@pytest.mark.parametrize("problem", ["deleted_values", "old_source", "manual_change", "header", "too_short"])
+def test_compact_transition_cannot_lose_legacy_data_or_overwrite_manual_changes(split_target, problem):
+    client, api, semi = split_target
+    rows = [legacy_semi(FIRST)] if problem == "deleted_values" else [MATERIAL]
+    assert client.sync([THIRD], rows)
+    trim_semi_tab(semi)
+    if problem == "manual_change":
+        semi.grid[1][6] = value(19)
+    elif problem == "header":
+        semi.grid[0][12] = value("備註")
+    elif problem == "too_short":
+        semi.sheet["properties"]["gridProperties"]["columnCount"] = 12
+    before = deepcopy((api.grid, semi.grid))
+    with pytest.raises(sheets.SheetSyncError):
+        client.sync([], [legacy_semi(FIRST)] if problem == "old_source" else [MATERIAL])
+    assert (api.grid, semi.grid) == before and len(api.batches) == 1
+
+
+def test_new_compact_tab_supports_empty_first_sync_and_retry(split_target):
+    client, api, semi = split_target
+    trim_semi_tab(semi)
+    assert client.sync([THIRD], [])
+    api.fail_after_write = True
+    with pytest.raises(sheets.SheetSyncError):
+        client.sync([THIRD], [MATERIAL])
+    assert not client.sync([THIRD], [MATERIAL])
+    assert len(semi.grid[1]) == 13 and semi.grid[1][8] == value("桑葚汁")
+
+
 def test_only_sheets_scope_and_official_google_endpoint(monkeypatch):
     fake = Mock(return_value=object())
     monkeypatch.setattr(Credentials, "from_service_account_info", fake)

@@ -25,6 +25,8 @@ _report_order = itemgetter(*range(9), 10, 11, 9)
 VERSION = 3
 # v1 contained daily totals in A:I. v2 added elapsed time and individual rows.
 REPORT_WIDTHS = {1: 9, 2: 10, VERSION: CELL_COUNT}
+# The XLSX still includes legacy quantities. In Sheets, v2 ends at M (工時).
+SEMI_WIDTHS = {1: len(SEMI_HEADERS), 2: 13}
 FORMATS = (
     ("DATE", "yyyy-mm-dd"), None, *([("NUMBER", "#,##0")] * 3),
     *([("NUMBER", "#,##0")] * 3), ("PERCENT", "0.00%"), ("TIME", "[h]:mm:ss"),
@@ -293,12 +295,12 @@ class ProductionSheetClient:
     def _plan(self, session, sheet, marker, desired, *, split, semi=False):
         labels = SEMI_HEADERS if semi else DAILY_HEADERS
         width = len(labels)
-        versions = {1: width} if semi else REPORT_WIDTHS
+        versions = SEMI_WIDTHS if semi else REPORT_WIDTHS
         key = SEMI_METADATA_KEY if semi else METADATA_KEY
         sheet_id = sheet["properties"]["sheetId"]
         grid = sheet["properties"]["gridProperties"]
         old_count = 0
-        version = max(versions)
+        version = 1 if semi else VERSION
         if marker:
             try:
                 state = json.loads(marker["metadataValue"])
@@ -311,7 +313,18 @@ class ProductionSheetClient:
             except (KeyError, ValueError, TypeError):
                 raise SheetSyncError("Invalid report ownership metadata.") from None
 
-        old_width = versions[version]
+        target_version = VERSION
+        if semi:
+            # Deploy safely on existing 18-column tabs. A deliberate reduction to
+            # A:M upgrades the marker once. Added user columns then stay unowned.
+            target_version = 2 if version == 2 or grid["columnCount"] == SEMI_WIDTHS[2] else 1
+            if target_version == 2:
+                width = SEMI_WIDTHS[2]
+                if any(any(v is not None for v in row[width:]) for row in desired):
+                    raise SheetSyncError("Legacy quantities cannot be published to the compact report.")
+                labels = labels[:width]
+                desired = [row[:width] for row in desired]
+        old_width = min(width, versions[version])
         if grid["columnCount"] < old_width or grid["rowCount"] < 1:
             raise SheetSyncError("Report header range is incomplete.")
         limit = min(grid["rowCount"], max(old_count, len(desired)) + 1)
@@ -347,10 +360,12 @@ class ProductionSheetClient:
         cells = cells[1:]
         sheet_rows = [tuple(_cell_value(c) for c in row) for row in cells]
         before = [_report_order(row) for row in sheet_rows] if loss_first else sheet_rows
-        new_stamp = _checkpoint(desired, version=max(versions))
+        new_stamp = _checkpoint(desired, version=target_version)
         if marker:
             owned = before[:old_count]
-            prior_stamp = _checkpoint((row[:old_width] for row in owned), version=version)
+            # A v1 checksum covers all 18 cells. Only blank N:R may disappear.
+            padding = (None,) * (versions[version] - old_width)
+            prior_stamp = _checkpoint((row[:old_width] + padding for row in owned), version=version)
             if (len(before) < old_count or prior_stamp != marker["metadataValue"]
                     or any(any(v is not None for v in row) for row in before[old_count:])):
                 raise SheetSyncError("Manual changes found in the report range.")
@@ -358,14 +373,16 @@ class ProductionSheetClient:
                 return []
         else:
             filled = [row for row in before if any(value is not None for value in row)]
-            if filled and (before[:len(filled)] != filled or _checkpoint(filled, version=max(versions)) != new_stamp):
+            if filled and (before[:len(filled)] != filled or _checkpoint(filled, version=target_version) != new_stamp):
                 raise SheetSyncError("Existing report cells do not match the initial snapshot.")
             old_count = len(filled)
 
         # Keep user sorting during a pure column extension. Match complete old
         # rows, including repeated runs, without reordering A:J or their notes.
         after = desired
-        if (marker and old_width < width and len(desired) == old_count
+        if marker and semi and version != target_version and Counter(owned) == Counter(desired):
+            after = owned
+        elif (marker and old_width < width and len(desired) == old_count
                 and _checkpoint((row[:old_width] for row in desired), version=version) == prior_stamp):
             by_prefix = {}
             for row in reversed(desired):
@@ -406,7 +423,7 @@ class ProductionSheetClient:
         # Diff and format in physical sheet order, preserving notes and sorted rows.
         if loss_first:
             after = [_loss_first(row) for row in after]
-        formats = SEMI_FORMATS if semi else (_loss_first(FORMATS) if loss_first else FORMATS)
+        formats = SEMI_FORMATS[:width] if semi else (_loss_first(FORMATS) if loss_first else FORMATS)
         quantities = (4, 5, 6, 13, 14, 15) if semi else (5, 6, 7)
         requests.extend(_changes(sheet_id, sheet_rows, after, cells, old_count, old_width, formats, quantities))
         if not marker and (after or split):
