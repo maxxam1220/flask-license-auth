@@ -39,11 +39,13 @@ def test_wire_format_and_manager_summary(stats):
     plain, html = [part.get_content() for part in message.iter_parts()]
     for body in (plain, html):
         assert "2026/12/28 – 2027/01/01" in body
-        assert "總務不含工務" in body and "本期回報、寄信時仍未結案" in body
+        assert "總務不含工務" not in body and "異常僅計" not in body and "寄信時仍未結案" not in body
         assert "not in the email" not in body and "8888" not in body and "9999" not in body
         assert SENDER not in body and not any(address in body for address in RECIPIENTS)
     assert "總務　漏打 0 次，未結案異常 3 件" in plain
     assert "職安　漏打 12 次，未結案異常 0 件" in plain
+    assert plain.rstrip().endswith("未結案異常 0 件")
+    assert html.split("</table>", 1)[1].strip() == "</div></body></html>"
     assert not re.search(r"<(a|img|script|link)\b", html, flags=re.I)
     assert "漏打總次數" in html and "未結案異常" in html
     rows = re.findall(r"<tr>(.+?)</tr>", html)

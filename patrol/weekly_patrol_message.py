@@ -6,9 +6,6 @@ from email.utils import format_datetime, make_msgid
 from zoneinfo import ZoneInfo
 
 
-_NOTE = "總務不含工務。異常僅計本期回報、寄信時仍未結案的案件。"
-
-
 def _number_cell(count, unit):
     if type(count) is not int or count < 0:
         raise ValueError("Expected a non-negative patrol count")
@@ -49,7 +46,6 @@ def build_weekly_message(stats, sender, recipients) -> EmailMessage:
 <th scope="col" width="38%" align="center" style="padding:9px 2px">漏打總次數</th>
 <th scope="col" width="38%" align="center" style="padding:9px 2px">未結案異常</th>
 </tr></thead><tbody>{''.join(rows)}</tbody></table>
-<p style="margin:12px 0 0;color:#425c61;font-size:14px">{_NOTE}</p>
 </div></body></html>"""
     message = EmailMessage(policy=SMTP)
     message["From"] = sender
@@ -57,6 +53,6 @@ def build_weekly_message(stats, sender, recipients) -> EmailMessage:
     message["Date"] = format_datetime(datetime.now(ZoneInfo("Asia/Taipei")))
     message["Message-ID"] = make_msgid(domain=sender.rsplit("@", 1)[-1])
     message["Subject"] = subject
-    message.set_content("\n".join([*lines, "", _NOTE]))
+    message.set_content("\n".join(lines))
     message.add_alternative(html, subtype="html")
     return message

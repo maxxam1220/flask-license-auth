@@ -30,6 +30,11 @@ class MailSettings:
     recipients: tuple[str, ...]
     password: str = field(repr=False)
 
+    @property
+    def delivery_addresses(self):
+        """The five managers plus the sender's copy in one SMTP submission."""
+        return (*self.recipients, self.sender)
+
     @classmethod
     def from_environment(cls):
         sender = os.environ.get("PATROL_WEEKLY_SENDER", "").strip()
@@ -96,9 +101,10 @@ def _deliver(now, settings, *, preview_week=None):
             return False
         # This release's self-test is independent of the earlier text-only preview.
         week = f"preview-xlsx:{week}"
-        recipients = (settings.sender,)
+        recipients = to_addresses = (settings.sender,)
     elif _schedule(now)[0]:
-        recipients = settings.recipients
+        to_addresses = settings.recipients
+        recipients = settings.delivery_addresses
     else:
         return False
     with db.session.begin():
@@ -111,9 +117,11 @@ def _deliver(now, settings, *, preview_week=None):
     # A failed export can be retried without sending an incomplete digest.
     from weekly_patrol_attachments import build_weekly_report
     stats, attachments = build_weekly_report(now)
-    message = build_weekly_message(stats, settings.sender, recipients)
+    message = build_weekly_message(stats, settings.sender, to_addresses)
     if preview_week is not None:
         message.replace_header("Subject", "【測試】" + str(message["Subject"]) + "（含 Excel 附件）")
+    else:
+        message["Cc"] = settings.sender
     for filename, content in attachments:
         message.add_attachment(content, maintype="application",
                                subtype="vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -219,6 +227,6 @@ def configure_weekly_mail(app):
                     try:
                         worker.start()
                         logger.info("Weekly patrol scheduler active: Mon 09:00 Asia/Taipei, %d recipients",
-                                    len(settings.recipients))
+                                    len(settings.delivery_addresses))
                     except RuntimeError:
                         logger.error("Weekly patrol scheduler could not start")
