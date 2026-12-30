@@ -4,10 +4,12 @@
 
 台灣時間每週一 09:00 寄出一封信，總務（不含工務）和職安各列一行。漏打次數按上週一至週五的應完成日計算，沿用漏打查詢的假日和職安請休排除。異常件數以同期間回報、寄送時仍未結案為準。即使兩項都是 0，仍照常寄送。
 
+信件附上兩份 Excel 檔。「漏打查詢」分總務、職安兩張工作表，每次漏打一列，只列應完成日期、樓層、點位編號、點位名稱。「異常追蹤」沿用站內匯出格式，保留照片與處理歷程。這兩份檔案和信件使用同一批資料。若照片讀取失敗或超過站內匯出上限，系統不會寄出缺件的信，請檢查服務日誌。
+
 - 正式站在 Render 設定 `PATROL_WEEKLY_MAIL=1`、`PATROL_WEEKLY_SERVICE_ID`（正式服務 ID）、`PATROL_WEEKLY_SENDER`、`PATROL_WEEKLY_RECIPIENTS`（逗號分隔的五個同網域信箱）及 `PATROL_GMAIL_APP_PASSWORD`。密碼僅存於服務的機密設定。將啟用值改為 `0` 後重新部署即可停寄。
 - `python -m flask --app app weekly-patrol-preview` 只顯示純文字，不寄信。需要實寄給寄件者本人時，將 `PATROL_WEEKLY_PREVIEW_FOR` 設為前一週週一的 YYYY-MM-DD，再部署。每個日期最多試寄成功一次，過期自動失效，與主管的正式派送分開。
 - 網站啟動後由健康檢查喚起背景排程。若週一 09:00 暫停服務，當天恢復會補寄。跨日不補寄。若登入憑證遭拒，請更新設定並重新部署。
-- 在服務日誌搜尋 `Weekly patrol`。稽核表 `patrol_audit_logs` 的 `patrol_weekly_mail` 使用上週一日期識別週次，試寄加上 `preview:` 前綴。Gmail 接受全數收件者後記為 `sent`。若持續停在 `sending`、部分收件者遭拒（`partial`）或傳送結果不明（`uncertain`），請先核對寄件備份和退信，系統會停止自動重寄，避免重複送達。
+- 在服務日誌搜尋 `Weekly patrol`。稽核表 `patrol_audit_logs` 的 `patrol_weekly_mail` 使用上週一日期識別週次，含附件的試寄加上 `preview-xlsx:` 前綴。Gmail 接受全數收件者後記為 `sent`。若持續停在 `sending`、部分收件者遭拒（`partial`）或傳送結果不明（`uncertain`），請先核對寄件備份和退信，系統會停止自動重寄，避免重複送達。
 
 ## 登入、掃描與管理操作的保護
 

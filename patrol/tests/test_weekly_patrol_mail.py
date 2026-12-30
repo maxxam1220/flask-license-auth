@@ -1,8 +1,12 @@
 """Scheduler, SMTP outcomes and durable claims. Never contact Gmail."""
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+from email import policy
+from email.parser import BytesParser
+from io import BytesIO
 from smtplib import SMTPAuthenticationError, SMTPDataError, SMTPRecipientsRefused
 from unittest.mock import Mock
+from zipfile import ZipFile
 
 from flask import Flask
 import pytest
@@ -132,6 +136,7 @@ def test_send_once_to_exact_recipients_then_new_week(application, settings, smtp
     call = smtp.send_message.call_args
     assert call.kwargs == {"from_addr": TEST_SENDER, "to_addrs": TEST_TO}
     assert call.args[0]["Subject"] == "廠區巡檢週報｜2026/12/28 – 2027/01/01"
+    _check_xlsx(call.args[0])
     assert mail._deliver(MONDAY + timedelta(hours=3), settings)
     assert smtp.send_message.call_count == 1 and smtp.login.call_count == 1
     assert _states() == ["sending", "sent"]
@@ -168,7 +173,31 @@ def test_copied_services_and_previews_never_start(settings, monkeypatch, key, va
     worker.assert_not_called()
 
 
+def _check_xlsx(message):
+    parsed = BytesParser(policy=policy.default).parsebytes(message.as_bytes())
+    files = list(parsed.iter_attachments())
+    assert [f.get_filename() for f in files] == [
+        "漏打查詢_20261228-20270101.xlsx", "異常追蹤_20261228-20270101.xlsx"]
+    for part in files:
+        assert part.get_content_type() == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        with ZipFile(BytesIO(part.get_payload(decode=True))) as xlsx:
+            assert xlsx.testzip() is None and "xl/workbook.xml" in xlsx.namelist()
+    for fmt in ("plain", "html"):
+        assert "總務" in parsed.get_body(preferencelist=(fmt,)).get_content()
+
+
+def test_failed_export_does_not_claim_or_send(application, settings, smtp, monkeypatch):
+    monkeypatch.setattr("weekly_patrol_attachments.build_weekly_report", Mock(side_effect=RuntimeError()))
+    with pytest.raises(RuntimeError):
+        mail._deliver(MONDAY, settings)
+    smtp.login.assert_not_called()
+    smtp.send_message.assert_not_called()
+    assert _states() == []
+
+
 def test_preview_is_one_time_only_and_independent_of_real_run(application, settings, smtp, monkeypatch):
+    with db.session.begin():
+        mail._record("preview:2026-12-28", "sent")
     monkeypatch.setenv("PATROL_WEEKLY_PREVIEW_FOR", "2026-12-28")
     monkeypatch.setattr(mail, "_now", lambda: MONDAY + timedelta(days=2))
     monkeypatch.setattr(mail, "sleep", Mock(side_effect=StopIteration))
@@ -180,7 +209,8 @@ def test_preview_is_one_time_only_and_independent_of_real_run(application, setti
     assert msg["To"] == msg["From"] == TEST_SENDER
     assert smtp.send_message.call_args.kwargs == {"from_addr": TEST_SENDER, "to_addrs": (TEST_SENDER,)}
     assert not msg.get("Cc") and not msg.get("Bcc")
-    assert msg["Subject"] == "【測試】廠區巡檢週報｜2026/12/28 – 2027/01/01"
+    assert msg["Subject"] == "【測試】廠區巡檢週報｜2026/12/28 – 2027/01/01（含 Excel 附件）"
+    _check_xlsx(msg)
     assert all(addr not in str(msg) for addr in TEST_TO)
     assert not mail._deliver(MONDAY + timedelta(weeks=1), settings, preview_week="2026-12-28")
     smtp.send_message.assert_called_once()

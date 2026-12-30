@@ -11,7 +11,6 @@ import os
 from pathlib import Path
 import re
 import secrets
-import threading
 from tempfile import SpooledTemporaryFile
 from types import SimpleNamespace
 from urllib.parse import parse_qsl, urlencode, urlsplit
@@ -47,6 +46,8 @@ from catalog_general import catalogue_rows as general_catalogue_rows
 from domain import CATEGORY_OPTIONS, FLOOR_OPTIONS, FLOOR_ORDER, category_label, floor_label
 from missed import period_bounds, missed_period_required
 from images import PhotoValidationError, photo_storage_used, process_uploads
+from issue_snapshot import (ISSUE_EXPORT_SLOT, load_issue_exports, point_team_key, point_team_label,
+                            snapshot_location, snapshot_reporter)
 from patrol_access import (EXECUTOR_VISIT_FREQUENCIES, apply_point_scope, can_access_category, can_access_point, can_access_point_team,
                            can_read_inspection, can_view_execution_records, can_view_general_team,
                            inspection_team_scope, patrol_scope)
@@ -73,7 +74,6 @@ QR_RETURN_PATH = re.compile(r"/c/([A-Za-z0-9_-]{1,100})")
 PASSWORD_MIN_LENGTH = 6
 PASSWORD_MAX_LENGTH = 256
 UI_LANGUAGES = {"zh-Hant": "繁體中文", "id": "Bahasa Indonesia（印尼文）", "vi": "Tiếng Việt（越南文）"}
-ISSUE_EXPORT_SLOT = threading.BoundedSemaphore(1)
 ADMIN_VERIFICATION_AGE = timedelta(hours=12)
 ADMIN_ACCOUNT_WRITES = frozenset({"create_user", "update_user", "reset_password",
                                   "approve_device", "reject_device", "revoke_device"})
@@ -386,23 +386,11 @@ def create_app(config=None):
 
     @app.template_global()
     def reporter_name(record):
-        if record.user_name:
-            return record.user_name
-        if can_view_general_team(g.user) and record.user_id != g.user.id:
-            return f"人員 {record.user_id}"
-        return record.user.display_name
+        return snapshot_reporter(record, g.user)
 
     @app.template_global()
     def report_point_location(record):
-        code, name, floor = record.point_code, record.point_name, record.point_floor
-        if not code or not name or floor is None:
-            current = record.point
-            if current and can_access_point(g.user, current):
-                code = code or current.code
-                name = name or current.name
-                floor = current.floor if floor is None else floor
-        return SimpleNamespace(code=code or f"#{record.point_id}", name=name or "歷史巡檢點",
-                               floor=floor_label(floor) if floor is not None else "未記錄")
+        return snapshot_location(record, g.user)
 
     @app.context_processor
     def common_context():
@@ -448,23 +436,6 @@ def create_app(config=None):
 
     def scoped_query(query, model=Point):
         return apply_point_scope(query, g.user, model, selected_inspection_team())
-
-    def point_team_key(item):
-        get = item.get if isinstance(item, dict) else lambda key, default=None: getattr(item, key, default)
-        category = get("category", "uncategorized")
-        if category != "general":
-            return category
-        team = get("inspection_team")
-        if team is None:
-            point = get("point")
-            if point is None and get("point_id"):
-                point = db.session.get(Point, get("point_id"))
-            team = getattr(point, "inspection_team", "general")
-        return "engineering" if team == "engineering" else "general"
-
-    def point_team_label(item):
-        key = point_team_key(item)
-        return "工務" if key == "engineering" else category_label(key)
 
     def open_issue_counts(point_ids=None, user_id=None, category=None):
         return count_open_issues(point_ids, user_id, category, actor=g.get("user"),
@@ -2018,8 +1989,7 @@ def create_app(config=None):
     def export_issues_xlsx():
         if g.user.role == "executor":
             abort(403)
-        from issue_export import (ExportEvent, ExportImageError, ExportIssue, ExportLimitError, ExportPhoto,
-                                  MAX_EXPORT_ISSUES, MAX_EXPORT_PHOTOS, MAX_SOURCE_PHOTO_BYTES, build_issue_workbook)
+        from issue_export import ExportImageError, ExportLimitError, build_issue_workbook
         query, filters, _, order_time = issue_query()
         # This covers database image loading as well as XLSX compression, so
         # concurrent downloads cannot multiply memory usage in the web worker.
@@ -2027,43 +1997,7 @@ def create_app(config=None):
             abort(429, description="正在產生另一份異常報表，請稍後再匯出。")
         data = None
         try:
-            ids = list(db.session.scalars(query.with_only_columns(Inspection.id).order_by(
-                order_time.desc(), Inspection.id.desc()).limit(MAX_EXPORT_ISSUES + 1)))
-            if len(ids) > MAX_EXPORT_ISSUES:
-                raise ExportLimitError(f"單次最多匯出 {MAX_EXPORT_ISSUES} 件異常。請縮小回報日期、樓層或狀態後再匯出。")
-            # Serialize evidence reads against resolve/reopen (which take
-            # FOR UPDATE on the inspection, including legacy cases). Hold
-            # only while making the DTO snapshot, never during XLSX encoding.
-            db.session.execute(select(Inspection.id).where(Inspection.id.in_(ids))
-                               .order_by(Inspection.id).with_for_update(read=True)).all()
-            original_count, original_size = db.session.execute(select(
-                db.func.count(InspectionPhoto.id), db.func.coalesce(db.func.sum(InspectionPhoto.size_bytes), 0)
-            ).where(InspectionPhoto.inspection_id.in_(ids))).one()
-            treatment_count, treatment_size = db.session.execute(select(
-                db.func.count(IssueEventPhoto.id), db.func.coalesce(db.func.sum(IssueEventPhoto.size_bytes), 0)
-            ).join(IssueEvent).where(IssueEvent.inspection_id.in_(ids))).one()
-            if original_count + treatment_count > MAX_EXPORT_PHOTOS or original_size + treatment_size > MAX_SOURCE_PHOTO_BYTES:
-                raise ExportLimitError("這次匯出的照片超過 500 張或 50 MB，請縮小回報日期、樓層或狀態後再匯出。")
-            rows = db.session.scalars(query.where(Inspection.id.in_(ids)).options(
-                selectinload(Inspection.photos).undefer(InspectionPhoto.data),
-                selectinload(Inspection.issue).selectinload(InspectionIssue.events).selectinload(IssueEvent.photos).undefer(IssueEventPhoto.data),
-                selectinload(Inspection.point), selectinload(Inspection.user), selectinload(Inspection.execution)
-            ).order_by(order_time.desc(), Inspection.id.desc())).all()
-            exports = []
-            for row in rows:
-                location = report_point_location(row)
-                issue = row.issue
-                exports.append(ExportIssue(
-                    inspection_id=row.id, point_code=location.code, point_name=location.name, floor=location.floor,
-                    responsible_team=point_team_label(row), reporter=reporter_name(row), reported_at=row.created_at,
-                    status=issue_state(row), note=row.note or "",
-                    photos=tuple(ExportPhoto(photo.data, f"回報照片 {index}") for index, photo in enumerate(row.photos, 1)),
-                    events=tuple(ExportEvent(event.action, event.actor_name, event.created_at, event.note,
-                                 tuple(ExportPhoto(photo.data, f"處理後照片 {index}") for index, photo in enumerate(event.photos, 1)))
-                                 for event in issue.events) if issue else (),
-                    resolved_by=issue.resolved_by_name if issue else "", resolved_at=issue.resolved_at if issue else None,
-                    resolution_note=issue.resolution_note if issue else "", checklist=checklist_text(row),
-                    execution_checklist=checklist_text(row.execution) if row.execution else ""))
+            exports = load_issue_exports(query, order_time, actor=g.user)
             description = " · ".join((
                 {"open": "未結案", "resolved": "已結案", "all": "全部異常"}[filters["status"]],
                 category_label(filters["category"]) if filters["category"] else "可查看的全部分類",

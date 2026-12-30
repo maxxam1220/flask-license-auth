@@ -325,6 +325,51 @@ def _validate(rows):
                     raise ExportLimitError('照片總量超過匯出上限（500 張或 50 MB），請縮小日期或篩選範圍。')
 
 
+def build_missed_workbook(rows):
+    """Weekly email detail. One row per missed obligation, even for two rounds."""
+    from domain import floor_label
+
+    workbook = Workbook()
+    try:
+        workbook.properties.creator = '福和生鮮農產股份有限公司'
+        workbook.properties.title = '漏打查詢'
+        for category, label in (('general', '總務'), ('safety', '職安')):
+            ws = workbook.active if category == 'general' else workbook.create_sheet()
+            ws.title = label
+            _base_sheet(ws)
+            widths = (20, 12, 22, 40)
+            for col, heading in enumerate(('應完成日期', '樓層', '點位編號', '點位名稱'), 1):
+                ws.column_dimensions[get_column_letter(col)].width = widths[col - 1]
+                cell = _put(ws, 1, col, heading, header=True)
+                cell.alignment = Alignment(horizontal='center', vertical='center')
+            ws.row_dimensions[1].height = 28
+            for index, item in enumerate((r for r in rows if r['category'] == category), 2):
+                values = (item['due_date'], floor_label(item['floor']), item['code'], item['name'])
+                lines = 1
+                for col, value in enumerate(values, 1):
+                    if col == 1:
+                        cell = ws.cell(index, col, value)
+                        cell.number_format = 'yyyy/mm/dd'
+                        cell.font = BODY
+                    else:
+                        cell = _put(ws, index, col, value)
+                        lines = max(lines, len(_wrapped_lines(value, widths[col - 1] - 3)))
+                    cell.alignment = Alignment(horizontal='left' if col == 4 else 'center',
+                                               vertical='center', wrap_text=True)
+                    cell.border = LINE
+                    if index % 2:
+                        cell.fill = PALE
+                ws.row_dimensions[index].height = max(23, lines * 19)
+            ws.freeze_panes = 'A2'
+            ws.print_title_rows = '1:1'
+            ws.print_area = ws.auto_filter.ref = f'A1:D{ws.max_row}'
+        with BytesIO() as output:
+            workbook.save(output)
+            return output.getvalue()
+    finally:
+        workbook.close()
+
+
 def build_issue_workbook(rows, *, generated_at=None, filter_description=''):
     """Return a rewound SpooledTemporaryFile containing a complete XLSX.
 

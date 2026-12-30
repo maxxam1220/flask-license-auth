@@ -3,7 +3,7 @@ from collections import Counter
 from datetime import datetime, time, timedelta, timezone
 
 from flask import current_app
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import defer, selectinload
 
 from issues import open_issue_condition
@@ -30,10 +30,10 @@ def _midnight_utc(day):
     return datetime.combine(day, time.min, TAIPEI).astimezone(timezone.utc).replace(tzinfo=None)
 
 
-def _missed_counts(start, end, instant):
+def _missed_rows(start, end, instant):
     count_from = current_app.config["MISSED_START_DATE"]
     if end < count_from:
-        return Counter()
+        return []
     first = max(start, count_from)
     # As in /missed, use due dates and fetch completions even if the period
     # began before the report. Use historical categories, including retired points.
@@ -52,32 +52,39 @@ def _missed_counts(start, end, instant):
     # Match the administrator's inspection_team=general filter only for
     # general rows. Historical safety rows survive changes of ownership.
     general_ids = {p.id for p in points if p.inspection_team == "general"}
-    return Counter(row["category"] for row in missed
-                   if row["category"] != "general" or row["point_id"] in general_ids)
+    return [row for row in missed if row["category"] == "safety"
+            or (row["category"] == "general" and row["point_id"] in general_ids)]
 
 
-def weekly_patrol_stats(reference):
-    """Return two totals per category as of report generation, within an app context.
+def weekly_patrol_data(reference):
+    """Use the same scoped rows for the message and both spreadsheet exports.
 
-    An unzoned reference is local Taipei time. The reporting window follows
-    that reference, while issue status is the current state, as on /issues.
-    Only the general affairs team is included within the general category.
+    An unzoned reference is Taipei time. The reporting window follows that
+    reference, while issue status is the current state, as on /issues.
     """
     instant = _taipei(reference)
     start, end = previous_patrol_week(instant)
     with db.session.no_autoflush:
-        missed = _missed_counts(start, end, instant)
-        open_issues = dict(db.session.execute(
-            select(Inspection.category, func.count(Inspection.id))
+        rows = _missed_rows(start, end, instant)
+        issues = (select(Inspection)
             .outerjoin(InspectionIssue, InspectionIssue.inspection_id == Inspection.id)
             .where(open_issue_condition(),
                    db.or_(Inspection.category == "safety",
                           db.and_(Inspection.category == "general",
                                   Inspection.point.has(Point.inspection_team == "general"))),
                    Inspection.created_at >= _midnight_utc(start),
-                   Inspection.created_at < _midnight_utc(end + timedelta(days=1)))
-            .group_by(Inspection.category)).all())
-    return {"start": start, "end": end, **{
+                   Inspection.created_at < _midnight_utc(end + timedelta(days=1))))
+        categories = dict(db.session.execute(
+            issues.with_only_columns(Inspection.id, Inspection.category)).all())
+    missed = Counter(row["category"] for row in rows)
+    open_issues = Counter(categories.values())
+    stats = {"start": start, "end": end, **{
         category: {"missed": missed[category], "open_issues": open_issues.get(category, 0)}
         for category in ("general", "safety")
     }}
+    return stats, rows, issues, set(categories)
+
+
+def weekly_patrol_stats(reference):
+    """Read-only CLI preview, without loading evidence or preparing files."""
+    return weekly_patrol_data(reference)[0]

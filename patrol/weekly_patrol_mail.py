@@ -94,7 +94,8 @@ def _deliver(now, settings, *, preview_week=None):
         # A stale test setting must never follow the calendar or reach managers.
         if preview_week != week:
             return False
-        week = f"preview:{week}"
+        # This release's self-test is independent of the earlier text-only preview.
+        week = f"preview-xlsx:{week}"
         recipients = (settings.sender,)
     elif _schedule(now)[0]:
         recipients = settings.recipients
@@ -106,6 +107,17 @@ def _deliver(now, settings, *, preview_week=None):
             if state != "sent":
                 logger.warning("Weekly patrol %s still %s, automatic resend blocked", week, state)
             return True
+    # Build both attachments before contacting Gmail or consuming a send slot.
+    # A failed export can be retried without sending an incomplete digest.
+    from weekly_patrol_attachments import build_weekly_report
+    stats, attachments = build_weekly_report(now)
+    message = build_weekly_message(stats, settings.sender, recipients)
+    if preview_week is not None:
+        message.replace_header("Subject", "【測試】" + str(message["Subject"]) + "（含 Excel 附件）")
+    for filename, content in attachments:
+        message.add_attachment(content, maintype="application",
+                               subtype="vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                               filename=filename)
     with _gmail(settings) as client:
         with db.session.begin():
             if db.engine.dialect.name == "postgresql":
@@ -113,9 +125,6 @@ def _deliver(now, settings, *, preview_week=None):
                     return False
             if _last_state(week) not in (None, "rejected"):
                 return True
-            message = build_weekly_message(weekly_patrol_stats(now), settings.sender, recipients)
-            if preview_week is not None:
-                message.replace_header("Subject", "【測試】" + str(message["Subject"]))
             _record(week, "sending")
         try:
             refused = client.send_message(message, from_addr=settings.sender, to_addrs=recipients)
