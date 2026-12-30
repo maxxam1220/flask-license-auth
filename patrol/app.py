@@ -59,6 +59,7 @@ from pest_sync import configure_pest_sync
 from scales import bp as scales_bp
 from scale_models import seed_scales
 from scale_sync import configure_scale_sync
+from weekly_patrol_mail import configure_weekly_mail
 from daily_rounds import daily2_anytime, next_daily2_slot
 from patrol_calendar import FIXED_FREQUENCIES, scheduled_weekdays, is_fixed_schedule_day, is_excluded_day, obligation_required, has_calendar_year, CALENDAR_COVERAGE_END
 from safety_leave import can_manage_safety_leave, get_safety_leave_dates, register_routes as register_safety_leave
@@ -337,6 +338,7 @@ def create_app(config=None):
     app.extensions["scales_now_utc"] = lambda: now_utc()
     app.extensions["scan_window"] = ScanWindow()
     configure_scale_sync(app)
+    configure_weekly_mail(app)
 
     def in_production_site():
         return request.path == "/production" or request.path.startswith("/production/")
