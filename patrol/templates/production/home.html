@@ -1,4 +1,5 @@
 {% extends 'production/base.html' %}
+{% import 'production/_materials.html' as material %}
 {% from 'production/_bilingual.html' import bi, kind_tag %}
 {% set title = '報工首頁(Trang chủ báo công)' %}
 {% block content %}
@@ -14,10 +15,14 @@
     <ul class="production-run-list">
       {% for run in runs %}
       <li>
-        <div><strong>{{ run.job.name }}</strong> {{ kind_tag(run) }}</div>
+        <div><strong>{{ run.job.name|material_label }}</strong> {{ kind_tag(run) }}</div>
         <div>{{ bi('上工時間', 'Giờ bắt đầu') }} <time>{{ run.started_at|localtime }}</time></div>
+        {% if run.is_material %}
+        <dl class="production-run-details">{{ material.summary(run) }}</dl>
+        {% else %}
         <div>{{ bi('生產數量', 'Số lượng sản xuất') }} {{ run.planned_quantity|production_quantity }}</div>
         <div>{{ bi('投入人數', 'Số người tham gia') }} {{ run.workers }} {{ bi('人', 'người') }}</div>
+        {% endif %}
         <a class="button button-secondary" href="{{ url_for('.job', token=run.job.token) }}" aria-label="填寫 {{ run.job.name }} 的下工資料(Nhập thông tin kết thúc cho {{ run.job.name }})">{{ bi('填寫下工資料', 'Nhập thông tin kết thúc') }}</a>
       </li>
       {% endfor %}
@@ -30,7 +35,7 @@
   <h2>{{ bi('選擇品項', 'Chọn mặt hàng') }}</h2>
   {% if jobs %}
     <ul class="production-job-list">
-      {% for item in jobs %}<li><a class="text-link" href="{{ url_for('.job', token=item.token) }}">{{ item.name }}{{ kind_tag(item) }}</a></li>{% endfor %}
+      {% for item in jobs %}<li><a class="text-link" href="{{ url_for('.job', token=item.token) }}">{{ item.name|material_label }}{{ kind_tag(item) }}</a></li>{% endfor %}
     </ul>
   {% else %}
     <p>{{ bi('尚未建立品項。', 'Chưa có mặt hàng nào.') }}</p>

@@ -1,4 +1,5 @@
-"""Preserve live v23 manufacturing and pest history when adding item kinds."""
+"""Preserve manufacturing and pest history across item kind and material workflow migrations."""
+from datetime import timedelta
 from decimal import Decimal
 import os
 
@@ -14,14 +15,39 @@ from production_models import ProductionJob, ProductionRun
 from test_postgres import engine  # noqa: F401
 
 
-def _version_23(database):
+def _legacy_schema(database, version=23):
     upgrade_schema(database)
     with database.begin() as conn:
-        conn.exec_driver_sql("ALTER TABLE patrol_production_runs DROP COLUMN loss_rate")
-        conn.exec_driver_sql("ALTER TABLE patrol_production_runs DROP COLUMN kind")
-        conn.exec_driver_sql("ALTER TABLE patrol_production_jobs DROP COLUMN kind")
+        # Reproduce the original NOT NULL and finish checks, not a v27 table with columns removed.
+        conn.exec_driver_sql("DROP TABLE patrol_production_runs")
+        conn.exec_driver_sql("ALTER TABLE patrol_production_jobs DROP COLUMN output_options")
+        conn.exec_driver_sql("ALTER TABLE patrol_production_jobs DROP COLUMN deleted_at")
+        if version == 23:
+            conn.exec_driver_sql("ALTER TABLE patrol_production_jobs DROP COLUMN kind")
+        key = "SERIAL" if conn.dialect.name == "postgresql" else "INTEGER"
+        conn.exec_driver_sql(f"""
+            CREATE TABLE patrol_production_runs (
+                id {key} NOT NULL PRIMARY KEY,
+                job_id INTEGER NOT NULL REFERENCES patrol_production_jobs(id),
+                user_id INTEGER NOT NULL REFERENCES patrol_users(id),
+                planned_quantity NUMERIC(15,3) NOT NULL, workers INTEGER NOT NULL,
+                actual_quantity NUMERIC(15,3), defect_quantity NUMERIC(15,3),
+                started_at TIMESTAMP NOT NULL, ended_at TIMESTAMP, finished_recorded_at TIMESTAMP,
+                deleted_at TIMESTAMP, version INTEGER NOT NULL DEFAULT '1',
+                CONSTRAINT production_positive_start CHECK (planned_quantity > 0 AND workers > 0),
+                CONSTRAINT production_valid_finish CHECK ((ended_at IS NULL AND actual_quantity IS NULL AND defect_quantity IS NULL) OR (ended_at IS NOT NULL AND ended_at >= started_at AND actual_quantity IS NOT NULL AND defect_quantity IS NOT NULL AND defect_quantity >= 0 AND actual_quantity >= defect_quantity))
+            )
+        """)
+        for index in ProductionRun.__table__.indexes:
+            index.create(conn)
+        if version == 26:
+            conn.exec_driver_sql("ALTER TABLE patrol_production_runs ADD COLUMN kind VARCHAR(16) DEFAULT 'finished' "
+                                 "NOT NULL CONSTRAINT production_kind CHECK (kind IN ('finished', 'semi'))")
+            conn.exec_driver_sql("ALTER TABLE patrol_production_runs ADD COLUMN loss_rate NUMERIC(5,2) "
+                                 "CONSTRAINT production_loss_rate CHECK (loss_rate IS NULL OR (kind = 'semi' AND "
+                                 "ended_at IS NOT NULL AND loss_rate >= 0 AND loss_rate <= 100))")
         conn.execute(SchemaVersion.__table__.delete())
-        conn.execute(SchemaVersion.__table__.insert().values(version=23))
+        conn.execute(SchemaVersion.__table__.insert().values(version=version))
         conn.execute(User.__table__.insert().values(
             id=31, username="worker31", display_name="報工員", password_hash="saved-hash",
             role="production_worker", production_revision=15))
@@ -38,10 +64,14 @@ def _version_23(database):
             "VALUES (7,31,25,2,12,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,11,1,NULL,2),"
             "(8,31,25,2,12,CURRENT_TIMESTAMP,NULL,NULL,NULL,NULL,CURRENT_TIMESTAMP,3),"
             "(9,31,25,2,12,CURRENT_TIMESTAMP,NULL,NULL,NULL,NULL,NULL,1)")
+        if version == 26:
+            conn.exec_driver_sql("UPDATE patrol_production_jobs SET kind='semi'")
+            conn.exec_driver_sql("UPDATE patrol_production_runs SET kind='semi'")
+            conn.exec_driver_sql("UPDATE patrol_production_runs SET loss_rate=2.50 WHERE id=7")
 
 
 def _check_upgrade(database):
-    _version_23(database)
+    _legacy_schema(database)
     assert upgrade_schema(database) == LATEST_VERSION
     assert upgrade_schema(database) == LATEST_VERSION
     with Session(database) as session:
@@ -102,7 +132,7 @@ def test_upgrade_v23_postgres(engine):
 
 def test_incompatible_partial_v23_upgrade_rolls_back():
     database = create_engine("sqlite:///:memory:")
-    _version_23(database)
+    _legacy_schema(database)
     with database.begin() as conn:
         conn.exec_driver_sql("ALTER TABLE patrol_production_runs ADD COLUMN loss_rate INTEGER")
     with pytest.raises(SchemaMigrationError, match="manufacturing"):
@@ -111,3 +141,101 @@ def test_incompatible_partial_v23_upgrade_rolls_back():
         assert conn.scalars(select(SchemaVersion.version)).all() == [23]
         for model in (ProductionJob, ProductionRun):
             assert "kind" not in {c["name"] for c in inspect(conn).get_columns(model.__tablename__)}
+
+
+def _check_material_upgrade(database):
+    _legacy_schema(database, 26)
+    assert upgrade_schema(database) == LATEST_VERSION
+    assert upgrade_schema(database) == LATEST_VERSION
+    options = [{"name": "桑葚汁", "unit": "瓶"}, {"name": "桑葚肉", "unit": "包"}]
+    with Session(database) as session:
+        job = session.get(ProductionJob, 25)
+        assert (job.token, job.kind, job.output_options) == ("original-token", "semi", None)
+        assert job.deleted_at is None
+        completed, deleted, pending = session.scalars(select(ProductionRun).order_by(ProductionRun.id))
+        assert (completed.actual_quantity, completed.defect_quantity, completed.loss_rate) == (11, 1, Decimal("2.50"))
+        assert deleted.deleted_at is not None and deleted.version == 3
+        assert pending.ended_at is None and pending.deleted_at is None and pending.workers == 2
+        assert session.get(PestPhoto, 3).data == b"pic"
+        assert session.get(User, 31).production_revision == 15
+        job.output_options = options
+        session.commit()
+        for run in (completed, deleted, pending):
+            assert run.kind == "semi" and not run.is_material
+            assert run.net_kg is run.yield_ratio is run.output_name is run.output_unit is None
+        # The legacy open run can still finish with a manually entered loss after the job was configured.
+        pending.ended_at = pending.started_at + timedelta(hours=1)
+        pending.actual_quantity, pending.defect_quantity, pending.loss_rate = 12, 1, Decimal("1.25")
+        session.commit()
+        assert pending.loss_rate == Decimal("1.25")
+        new = ProductionRun(id=10, user_id=31, job_id=25, kind="semi", output_options=job.output_options,
+                            planned_quantity=Decimal("12.500"), defect_quantity=Decimal("0.125"))
+        session.add(new)
+        session.commit()
+        assert new.is_material and new.workers is None
+        assert (new.net_kg, new.yield_ratio) == (Decimal("12.375"), Decimal("0.99"))
+        assert new.output_name is new.output_unit is new.output_quantity is None
+        job.output_options = options[:1]
+        session.commit()
+        assert new.output_options == options
+        end = new.started_at + timedelta(hours=2)
+
+    jobs, runs = ProductionJob.__table__, ProductionRun.__table__
+    with database.begin() as conn:
+        active = runs.update().where(runs.c.id == 10)
+        finish = active.values(ended_at=end, workers=2, output_index=1, output_quantity=12)
+        invalid = [
+            jobs.update().values(kind="finished"), jobs.update().values(output_options=[]),
+            runs.update().where(runs.c.id == 7).values(workers=None),
+            runs.update().where(runs.c.id == 9).values(output_quantity=1, output_index=0),
+            active.values(kind="finished"), active.values(output_options=[]),
+            active.values(planned_quantity=0), active.values(defect_quantity=None),
+            active.values(defect_quantity=-1), active.values(defect_quantity=13),
+            active.values(workers=1), active.values(output_index=0), active.values(output_quantity=1),
+            finish.values(workers=None), finish.values(workers=0), finish.values(loss_rate=0),
+            finish.values(actual_quantity=2), finish.values(ended_at=end - timedelta(days=1)),
+            finish.values(output_index=None), finish.values(output_index=-1), finish.values(output_index=2),
+            finish.values(output_quantity=None), finish.values(output_quantity=-1),
+            finish.values(output_quantity=1_000_000_000_000),
+            runs.insert().values(id=11, user_id=31, job_id=25, planned_quantity=1, workers=1),
+        ]
+        if conn.dialect.name == "sqlite":
+            invalid.extend([finish.values(output_quantity=1.25), finish.values(output_index=0.5)])
+        for statement in invalid:
+            with pytest.raises(IntegrityError), conn.begin_nested():
+                conn.execute(statement)
+        conn.execute(active.values(defect_quantity=Decimal("12.500")))
+        conn.execute(finish.values(output_quantity=999_999_999_999))
+        conn.execute(finish.values(output_quantity=0))
+        conn.execute(jobs.update().where(jobs.c.id == 25).values(deleted_at=end))
+    with Session(database) as session:
+        run = session.get(ProductionRun, 10)
+        assert run.job.deleted_at == end and run.job.token == "original-token"
+        assert session.get(ProductionRun, 7).job_id == run.job_id
+        assert run.net_kg == run.yield_ratio == 0
+        assert (run.workers, run.output_name, run.output_unit, run.output_quantity) == (2, "桑葚肉", "包", 0)
+        assert run.actual_quantity is run.loss_rate is None
+    assert upgrade_schema(database) == LATEST_VERSION
+
+
+def test_upgrade_v26_sqlite():
+    _check_material_upgrade(create_engine("sqlite:///:memory:"))
+
+
+@pytest.mark.skipif(not os.environ.get("PATROL_TEST_POSTGRES_URL"), reason="Requires isolated local PostgreSQL")
+def test_upgrade_v26_postgres(engine):
+    _check_material_upgrade(engine)
+
+
+def test_partial_material_upgrade_rolls_back():
+    database = create_engine("sqlite:///:memory:")
+    _legacy_schema(database, 26)
+    with database.begin() as conn:
+        conn.exec_driver_sql("ALTER TABLE patrol_production_runs ADD COLUMN output_quantity TEXT")
+    with pytest.raises(SchemaMigrationError, match="manufacturing"):
+        upgrade_schema(database)
+    with database.connect() as conn:
+        assert conn.scalars(select(SchemaVersion.version)).all() == [26]
+        for model in (ProductionJob, ProductionRun):
+            assert "output_options" not in {c["name"] for c in inspect(conn).get_columns(model.__tablename__)}
+        assert conn.exec_driver_sql("SELECT workers FROM patrol_production_runs WHERE id=9").scalar_one() == 2

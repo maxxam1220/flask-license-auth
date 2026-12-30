@@ -19,6 +19,13 @@ FIRST = (DAY, '=A1&" text"', 1, 0, 3, Decimal("11.125"), Decimal("10.5"), Decima
          Decimal(1)/14, Decimal(90001)/86400, "半成品", Decimal("0.025"))
 SECOND = (DAY, "香蕉", 0, 1, 2, 12, None, None, None, None, "半成品", None)
 THIRD = (DAY, "青蔥", 1, 0, 5, 20, 20, 0, 0, 0, "製成品", None)
+MATERIAL = (DAY, "桑葚", 1, 0, 25, Decimal("0.125"), Decimal("24.875"), Decimal("0.995"),
+            "桑葚汁", 44, "瓶", 4, Decimal(".25"), *(None,) * 5)
+OPEN = (DAY, "豬柳條", 0, 1, 20, 0, 20, 1, *(None,) * 10)
+
+
+def legacy_semi(row):
+    return (*row[:4], *(None,) * 7, row[4], row[9], *row[5:9], row[11])
 
 
 def value(v):
@@ -26,10 +33,12 @@ def value(v):
 
 
 class GridSession:
-    def __init__(self):
-        self.grid = [[value(title) for title in sheets.DAILY_HEADERS] + [value("公司備註")]]
-        self.sheet = {"properties": {"sheetId": 0, "title": "改過的名稱", "sheetType": "GRID",
-                     "gridProperties": {"rowCount": 1, "columnCount": 13}}, "developerMetadata": []}
+    def __init__(self, sheet_id=0, headers=sheets.DAILY_HEADERS):
+        self.grid = [[value(title) for title in headers] + [value("公司備註")]]
+        self.width = len(headers)
+        self.sheet = {"properties": {"sheetId": sheet_id, "title": "改過的名稱", "sheetType": "GRID",
+                     "gridProperties": {"rowCount": 1, "columnCount": self.width + 1}}, "developerMetadata": []}
+        self.tabs = {sheet_id: self}
         self.batches = []
         self.fail_after_write = False
 
@@ -49,15 +58,16 @@ class GridSession:
         fields = kwargs.get("params", {}).get("fields", "")
         assert fields.count("(") == fields.count(")")
         if method == "GET":
-            data = {"sheets": [{"properties": {"sheetId": 42}}, deepcopy(self.sheet)]}
+            data = {"sheets": [{"properties": {"sheetId": 42}}, *(deepcopy(tab.sheet) for tab in self.tabs.values())]}
         elif url.endswith(":getByDataFilter"):
             area, = kwargs["json"]["dataFilters"]
             area = area["gridRange"]
             first, last = area["startColumnIndex"], area["endColumnIndex"]
-            assert area["sheetId"] == 0 and 0 <= first < last <= min(12, len(self.grid[0]))
+            tab = self.tabs[area["sheetId"]]
+            assert 0 <= first < last <= min(tab.width, len(tab.grid[0]))
             rows = [[{key: deepcopy(v) for key, v in cell.items() if key in fields}
-                     for cell in row[first:last]] for row in self.grid[:area["endRowIndex"]]]
-            data = {"sheets": [{"properties": {"sheetId": 0}, "data": [{"startColumn": first, "rowData":
+                     for cell in row[first:last]] for row in tab.grid[:area["endRowIndex"]]]
+            data = {"sheets": [{"properties": {"sheetId": area["sheetId"]}, "data": [{"startColumn": first, "rowData":
                     [{"values": row} for row in rows]}]}]}
         else:
             assert url.endswith(":batchUpdate") and method == "POST"
@@ -66,10 +76,10 @@ class GridSession:
             for change in changes:
                 op, payload = next(iter(change.items()))
                 if op == "appendDimension":
-                    assert payload["sheetId"] == 0
                     if payload["dimension"] == "ROWS":
-                        self.append(payload["length"])
+                        self.tabs[payload["sheetId"]].append(payload["length"])
                     else:
+                        assert payload["sheetId"] == 0
                         assert payload["dimension"] == "COLUMNS" and payload["length"] == 12 - len(self.grid[0])
                         for row in self.grid:
                             row.extend({} for _ in range(payload["length"]))
@@ -87,27 +97,31 @@ class GridSession:
                 elif op == "updateCells":
                     assert payload["fields"] == "userEnteredValue"
                     start = payload["start"]
-                    assert start["sheetId"] == 0 and (start["rowIndex"] >= 1 or start["columnIndex"] in (9, 10))
+                    tab = self.tabs[start["sheetId"]]
+                    assert start["rowIndex"] >= 1 or (start["sheetId"] == 0 and start["columnIndex"] in (9, 10))
                     for r, row in enumerate(payload["rows"], start["rowIndex"]):
                         for c, entry in enumerate(row["values"], start["columnIndex"]):
-                            assert c < 12
-                            self.grid[r][c].pop("userEnteredValue", None)
-                            self.grid[r][c].update(entry)
+                            assert c < tab.width
+                            tab.grid[r][c].pop("userEnteredValue", None)
+                            tab.grid[r][c].update(entry)
                 elif op == "repeatCell":
                     assert payload["fields"] == "userEnteredFormat.numberFormat"
                     area = payload["range"]
-                    assert area["sheetId"] == 0 and area["endColumnIndex"] <= 12
+                    tab = self.tabs[area["sheetId"]]
+                    assert area["endColumnIndex"] <= tab.width
                     for r in range(area["startRowIndex"], area["endRowIndex"]):
                         for c in range(area["startColumnIndex"], area["endColumnIndex"]):
-                            self.grid[r][c].setdefault("userEnteredFormat", {}).update(payload["cell"]["userEnteredFormat"])
+                            tab.grid[r][c].setdefault("userEnteredFormat", {}).update(payload["cell"]["userEnteredFormat"])
                 elif op == "createDeveloperMetadata":
                     marker = deepcopy(payload["developerMetadata"])
                     marker["location"]["locationType"] = "SHEET"
-                    self.sheet["developerMetadata"].append(dict(marker, metadataId=20))
+                    sheet_id = marker["location"]["sheetId"]
+                    self.tabs[sheet_id].sheet["developerMetadata"].append(dict(marker, metadataId=20 + sheet_id))
                 else:
                     assert op == "updateDeveloperMetadata" and payload["fields"] == "metadataValue"
-                    assert payload["dataFilters"] == [{"developerMetadataLookup": {"metadataId": 20}}]
-                    self.sheet["developerMetadata"][0].update(payload["developerMetadata"])
+                    entry, = payload["dataFilters"]
+                    sheet_id = entry["developerMetadataLookup"]["metadataId"] - 20
+                    self.tabs[sheet_id].sheet["developerMetadata"][0].update(payload["developerMetadata"])
             if self.fail_after_write:
                 self.fail_after_write = False
                 raise TimeoutError("sensitive test response")
@@ -498,6 +512,143 @@ def test_quantity_formats_follow_precision_except_for_user_custom_styles(target)
 def test_real_authorized_transport_constructs_without_network():
     with sheets._session(AnonymousCredentials()) as session:
         assert isinstance(session, AuthorizedSession)
+
+
+@pytest.fixture
+def split_target(moved_loss):
+    client, api = moved_loss
+    assert client.sync([FIRST, THIRD, SECOND])
+    api.batches.clear()
+    semi = api.tabs[27081234] = GridSession(27081234, sheets.SEMI_HEADERS)
+    semi.grid[0][7]["note"] = "Tỷ lệ nguyên liệu đạt"
+    return client, api, semi
+
+
+def test_atomic_split_keeps_legacy_quantities_out_of_kg_and_uses_two_checkpoints(split_target):
+    client, api, semi = split_target
+    rows = [legacy_semi(FIRST), legacy_semi(SECOND), MATERIAL, OPEN]
+    assert client.sync([THIRD], rows)
+    batch, = api.batches
+    assert {op["updateCells"]["start"]["sheetId"] for op in batch if "updateCells" in op} == {0, 27081234}
+    assert api.grid[1][11] == value("製成品") and api.grid[1][12] == value("人工備註")
+    assert all("userEnteredValue" not in cell for row in api.grid[2:] for cell in row[:12])
+    assert api.sheet["developerMetadata"][0]["metadataValue"] == sheets.checkpoint_for_rows([THIRD])
+    marker, = semi.sheet["developerMetadata"]
+    assert marker["metadataKey"] == "patrol_production_semi_v1"
+    assert marker["visibility"] == "DOCUMENT" and marker["location"]["sheetId"] == 27081234
+    assert json.loads(marker["metadataValue"])["rows"] == 4
+    assert semi.grid[0][7]["note"] == "Tỷ lệ nguyên liệu đạt"
+    assert all("userEnteredValue" not in c for row in semi.grid[1:3] for c in row[4:11])
+    assert semi.grid[1][1] == value(FIRST[1])
+    assert semi.grid[1][13]["userEnteredValue"] == {"numberValue": 11.125}
+    assert semi.grid[1][17]["userEnteredValue"] == {"numberValue": .025}
+    assert semi.grid[1][17]["userEnteredFormat"]["numberFormat"]["type"] == "PERCENT"
+    assert all("userEnteredValue" not in c for c in semi.grid[2][14:18])
+    assert all("userEnteredValue" not in c for row in semi.grid[3:5] for c in row[13:18])
+    assert [cell["userEnteredFormat"]["numberFormat"]["pattern"] for cell in semi.grid[3][4:8]] == [
+        "#,##0", "#,##0.0##", "#,##0.0##", "0.00%"]
+    assert semi.grid[3][7]["userEnteredValue"] == {"numberValue": .995}
+    assert semi.grid[3][8] == value("桑葚汁") and semi.grid[3][10] == value("瓶")
+    assert semi.grid[3][9]["userEnteredValue"] == {"numberValue": 44}
+    assert semi.grid[3][12]["userEnteredFormat"]["numberFormat"] == {"type": "TIME", "pattern": "[h]:mm:ss"}
+    assert semi.grid[4][5]["userEnteredValue"] == {"numberValue": 0}
+    assert all("userEnteredValue" not in c for c in semi.grid[4][8:13])
+    assert not client.sync([THIRD], rows)
+
+
+@pytest.mark.parametrize("issue", ["missing", "header", "other_values", "formula", "merge", "validation",
+                                   "existing_note", "source_modified", "source_ownership"])
+def test_split_refuses_untrusted_tabs_before_touching_either(split_target, issue):
+    client, api, semi = split_target
+    semi.append(12)
+    if issue == "missing":
+        del api.tabs[27081234]
+    elif issue == "header":
+        semi.grid[0][16] = value("不良率")
+    elif issue == "other_values":
+        semi.grid[12][17] = value("遠處資料")
+    elif issue == "formula":
+        semi.grid[1][2] = {"userEnteredValue": {"formulaValue": "=1+1"}}
+    elif issue == "merge":
+        semi.sheet["merges"] = [{"startColumnIndex": 4, "endColumnIndex": 6}]
+    elif issue == "validation":
+        semi.grid[4][2] = {"dataValidation": {"strict": True}}
+    elif issue == "existing_note":
+        semi.grid[1][2] = {"note": "人工備註"}
+    elif issue == "source_modified":
+        api.grid[2][5] = value(58)
+    elif issue == "source_ownership":
+        api.sheet["developerMetadata"][0]["location"]["sheetId"] = 27081234
+    before = deepcopy((api.grid, semi.grid))
+    with pytest.raises(sheets.SheetSyncError):
+        client.sync([THIRD], [legacy_semi(FIRST), legacy_semi(SECOND)])
+    assert not api.batches and (api.grid, semi.grid) == before
+
+
+def test_split_retry_and_sorted_rows_with_duplicates_then_finish_and_delete(split_target):
+    client, api, semi = split_target
+    rows = [legacy_semi(FIRST), legacy_semi(SECOND), MATERIAL, MATERIAL]
+    api.fail_after_write = True
+    with pytest.raises(sheets.SheetSyncError, match="request failed"):
+        client.sync([THIRD], rows)
+    assert not client.sync([THIRD], rows) and len(api.batches) == 1
+    semi.grid[2], semi.grid[3] = semi.grid[3], semi.grid[2]
+    semi.grid[2][1]["note"] = "保留排序"
+    semi.grid[2][18] = value("使用者額外欄位")
+    before = deepcopy(semi.grid)
+    assert not client.sync([THIRD], rows)
+    assert client.sync([THIRD], [*rows, OPEN])
+    completed = (*OPEN[:2], 1, 0, *OPEN[4:8], "=A1", 0, "包", 3, .125, *(None,) * 5)
+    assert client.sync([THIRD], [*rows, completed])
+    assert semi.grid[:5] == before
+    assert semi.grid[5][8] == value("=A1") and semi.grid[5][9]["userEnteredValue"] == {"numberValue": 0}
+    assert semi.grid[5][11]["userEnteredValue"] == {"numberValue": 3}
+    assert client.sync([THIRD], [])
+    assert all("userEnteredValue" not in cell for row in semi.grid[1:] for cell in row[:18])
+    assert not client.sync([THIRD], [])
+
+
+def test_first_split_refuses_empty_snapshot_then_keeps_finished_sort_order(split_target):
+    client, api, semi = split_target
+    with pytest.raises(sheets.SheetSyncError, match="empty database"):
+        client.sync([], [])
+    assert not api.batches and len(semi.grid) == 1
+    other = (DAY, "草莓", *THIRD[2:])
+    assert client.sync([FIRST, THIRD, SECOND, other, THIRD])
+    api.grid[1], api.grid[4] = api.grid[4], api.grid[1]
+    assert client.sync([THIRD, other, THIRD], [legacy_semi(FIRST), legacy_semi(SECOND)])
+    assert [r[1]["userEnteredValue"]["stringValue"] for r in api.grid[1:4]] == ["草莓", "青蔥", "青蔥"]
+    assert client.sync([], []) and not client.sync([], [])
+
+
+@pytest.mark.parametrize("issue", ["manual", "duplicate", "key", "visibility", "stamp"])
+def test_semi_ownership_violation_also_blocks_finished_tab_changes(split_target, issue):
+    client, api, semi = split_target
+    rows = [legacy_semi(FIRST), legacy_semi(SECOND), MATERIAL]
+    assert client.sync([THIRD], rows)
+    marker, = semi.sheet["developerMetadata"]
+    if issue == "manual":
+        semi.grid[3][7] = value(.5)
+    elif issue == "duplicate":
+        semi.sheet["developerMetadata"].append(deepcopy(marker))
+    elif issue == "key":
+        marker["metadataKey"] = sheets.METADATA_KEY
+    elif issue == "visibility":
+        marker["visibility"] = "PROJECT"
+    else:
+        marker["metadataValue"] = '{"rows":3,"sha256":"bogus"}'
+    with pytest.raises(sheets.SheetSyncError):
+        client.sync([], [*rows, OPEN])
+    assert len(api.batches) == 1 and api.grid[1][1] == value(THIRD[1])
+
+
+def test_split_rejects_mixed_data_and_invalid_yield_before_writing(split_target):
+    client, api, semi = split_target
+    for finished, rows in (([FIRST], []), ([THIRD], [(*MATERIAL[:7], 99.5, *MATERIAL[8:])]),
+                           ([THIRD], [(*MATERIAL[:13], 1, *MATERIAL[14:])]), ([], [(*OPEN[:11], 2, *OPEN[12:])])):
+        with pytest.raises(ValueError):
+            client.sync(finished, rows)
+    assert not api.batches
 
 
 def test_only_sheets_scope_and_official_google_endpoint(monkeypatch):

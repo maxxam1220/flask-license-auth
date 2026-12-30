@@ -22,7 +22,7 @@ from pest_models import PestPhoto, PestRecord
 from scale_models import Scale, ScaleEvent, seed_scales
 
 
-LATEST_VERSION = 26
+LATEST_VERSION = 27
 MIGRATION_LOCK_ID = 714032610302
 BASE_TABLES = frozenset({
     "patrol_users", "patrol_points", "patrol_point_schedules",
@@ -167,6 +167,8 @@ def _upgrade_locked(connection) -> int:
         if current < 25:
             Scale.__table__.create(connection, checkfirst=True)
             ScaleEvent.__table__.create(connection, checkfirst=True)
+        if current < 27:
+            _upgrade_v26_to_v27(connection)
 
     version_table.create(connection, checkfirst=True)
     _validate_current(connection)
@@ -177,6 +179,30 @@ def _upgrade_locked(connection) -> int:
     if current < LATEST_VERSION:
         connection.execute(version_table.insert().values(version=LATEST_VERSION))
     return LATEST_VERSION
+
+
+def _upgrade_v26_to_v27(connection):
+    """SQL NULL snapshots keep existing runs, including unfinished ones, on the legacy workflow."""
+    jobs, runs = ProductionJob.__table__, ProductionRun.__table__
+    _add_missing_columns(connection, jobs.name, [jobs.c.output_options, jobs.c.deleted_at])
+    if "output_options" in _column_names(connection, runs.name):
+        # A pre-v21 database creates the latest production tables directly.
+        return
+    additions = [runs.c.output_options, runs.c.output_index, runs.c.output_quantity]
+    rules = [rule for rule in runs.constraints if isinstance(rule, CheckConstraint)]
+    checks = {rule["name"] for rule in inspect(connection).get_check_constraints(runs.name)}
+    names = {rule.name for rule in rules}
+    if not names <= checks:
+        raise SchemaMigrationError("Missing legacy manufacturing start or finish constraint.")
+    if connection.dialect.name == "sqlite":
+        _sqlite_rebuild(connection, runs.name, additions, new_constraints=rules,
+                        replace_checks=names, make_nullable=["workers"])
+    else:
+        _add_missing_columns(connection, runs.name, additions)
+        connection.exec_driver_sql(f"ALTER TABLE {runs.name} ALTER COLUMN workers DROP NOT NULL")
+        for rule in rules:
+            connection.exec_driver_sql(f"ALTER TABLE {runs.name} DROP CONSTRAINT {rule.name}")
+            connection.execute(AddConstraint(rule, isolate_from_table=False))
 
 
 def _expand_scale_register(connection):
@@ -552,7 +578,7 @@ def _postgres_replace_constraints(connection):
 
 
 def _sqlite_rebuild(connection, table_name, new_columns, *, replace_floor=False, replace_inspection_key=False,
-                    new_constraints=(), remove_slot_key=False, replace_checks=()):
+                    new_constraints=(), remove_slot_key=False, replace_checks=(), make_nullable=()):
     """SQLite's documented create/copy/drop/rename sequence, within our transaction.
 
     Reflection preserves existing columns and non-target constraints. Explicit
@@ -571,6 +597,8 @@ def _sqlite_rebuild(connection, table_name, new_columns, *, replace_floor=False,
     metadata = MetaData()
     original = Table(table_name, metadata, autoload_with=connection)
     replacement = original.to_metadata(metadata, name=temporary_name)
+    for name in make_nullable:
+        replacement.c[name].nullable = True
     for constraint in list(replacement.constraints):
         if isinstance(constraint, CheckConstraint) and constraint.name in replace_checks:
             replacement.constraints.remove(constraint)
@@ -780,6 +808,14 @@ def _validate_production_kinds(inspector):
                 or kind["type"].length != 16 or str(kind["default"]).split("::")[0] != "'finished'"):
             raise SchemaMigrationError(f"Invalid manufacturing item kind on {table.name}.")
         checks = {item["name"]: item["sqltext"] for item in inspector.get_check_constraints(table.name)}
+        options = columns.get("output_options")
+        if (not options or not options["nullable"] or options["default"] is not None
+                or not isinstance(options["type"], db.JSON)):
+            raise SchemaMigrationError(f"Invalid manufacturing output options on {table.name}.")
+        deleted = columns.get("deleted_at")
+        if (not deleted or not deleted["nullable"] or deleted["default"] is not None
+                or not isinstance(deleted["type"], db.DateTime)):
+            raise SchemaMigrationError(f"Invalid manufacturing deletion timestamp on {table.name}.")
         for column in table.columns:
             for rule in column.constraints:
                 if isinstance(rule, CheckConstraint):
@@ -787,6 +823,15 @@ def _validate_production_kinds(inspector):
                     if actual != _normalize_frequency_check(rule.sqltext):
                         raise SchemaMigrationError(f"Missing or invalid manufacturing constraint: {rule.name}.")
         if "loss_rate" in table.c:
+            for name, expected_type in (("workers", db.Integer), ("output_index", db.Integer),
+                                        ("output_quantity", db.BigInteger)):
+                column = columns.get(name)
+                if (not column or not column["nullable"] or column["default"] is not None
+                        or not isinstance(column["type"], expected_type)):
+                    raise SchemaMigrationError(f"Invalid manufacturing column: {name}.")
+            for name in ("production_positive_start", "production_valid_finish"):
+                if "output_options" not in checks.get(name, ""):
+                    raise SchemaMigrationError(f"Missing or invalid manufacturing constraint: {name}.")
             loss = columns.get("loss_rate")
             if (not loss or not loss["nullable"] or loss["default"] is not None
                     or not isinstance(loss["type"], db.Numeric)

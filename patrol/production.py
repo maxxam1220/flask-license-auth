@@ -10,16 +10,20 @@ from sqlalchemy.orm import joinedload
 
 from models import TAIPEI, db, utcnow
 from production_maintenance import register_maintenance
+from production_materials import (INPUT_FIELDS, OUTPUT_FIELDS, material_input, material_label,
+                                  material_output, options_revision, reject_fields)
 from production_messages import bilingual_message
 from production_models import KIND_OPTIONS, ProductionJob, ProductionRun
 from production_qr import register_qrs
-from production_reports import register_reports
+from production_reports import _percent_label, register_reports
 from production_sheet_sync import notify_sheet_sync
 from production_versions import bump_employee_revision, employee_revision, run_revision
 
 
 bp = Blueprint("production", __name__, url_prefix="/production")
 bp.add_app_template_filter(run_revision, "production_run_revision")
+bp.add_app_template_filter(material_label, "material_label")
+bp.add_app_template_filter(_percent_label, "production_percent")
 MAX_QUANTITY = Decimal("999999999999.999")
 LOSS_PATTERN = r"(?:[0-9]{1,2}(?:\.[0-9]{1,2})?|100(?:\.0{1,2})?)"
 LOSS_ERROR = "損耗率請填 0 到 100 的數字，最多兩位小數，不含 %。"
@@ -27,6 +31,8 @@ QUANTITY_LABELS_VI = {
     "planned_quantity": "Số lượng sản xuất",
     "actual_quantity": "Số lượng đầu vào thực tế",
     "defect_quantity": "Số lượng lỗi",
+    "input_kg": "Khối lượng đầu vào (KG)",
+    "defect_kg": "Khối lượng lỗi (KG)",
 }
 
 
@@ -72,7 +78,8 @@ def home():
     runs = db.session.scalars(open_runs(g.user.id)).all()
     overdue = runs[0] if runs and runs[0].started_at < midnight else None
     jobs = [] if overdue else db.session.scalars(
-        select(ProductionJob).order_by(ProductionJob.name, ProductionJob.id)).all()
+        select(ProductionJob).where(ProductionJob.deleted_at.is_(None))
+        .order_by(ProductionJob.name, ProductionJob.id)).all()
     return render_template("production/home.html", runs=runs, jobs=jobs, overdue=overdue, midnight=midnight,
                            more_overdue=len(runs) > 1 and runs[1].started_at < midnight)
 
@@ -109,7 +116,8 @@ def start_revision(employee_id, midnight, item=None):
     revision = f"v3/{midnight.date()}/{employee_id}/{employee_revision(employee_id)}"
     if item is None:
         return revision
-    return f"{revision}/{item.id}/{item.kind}/{quote(item.name, safe='')}"
+    suffix = "/" + options_revision(item.id, item.output_options) if item.output_options else ""
+    return f"{revision}/{item.id}/{item.kind}/{quote(item.name, safe='')}{suffix}"
 
 
 def read_workers():
@@ -123,8 +131,16 @@ def read_workers():
 def start_run(job, employee_id, latest_id, instant, midnight):
     if "loss_rate" in request.form:
         raise ValueError("只有半成品下工時可填損耗率。")
-    planned = read_quantity("planned_quantity", "生產數量", positive=True)
-    workers = read_workers()
+    reject_fields(OUTPUT_FIELDS)
+    if job.output_options:
+        reject_fields({"workers"})
+        values = material_input()
+        planned, defect = values["planned_quantity"], values["defect_quantity"]
+        workers = None
+    else:
+        reject_fields(INPUT_FIELDS)
+        planned = read_quantity("planned_quantity", "生產數量", positive=True)
+        workers, defect = read_workers(), None
 
     # Check the form's predecessor in the insertion statement itself. A delayed
     # retry of yesterday's form cannot start another run after today's finish.
@@ -135,11 +151,13 @@ def start_run(job, employee_id, latest_id, instant, midnight):
         or_(ProductionRun.job_id == job.id, ProductionRun.started_at < midnight)).exists()
     # Snapshot the item's kind in the same statement, rejecting a concurrent reclassification.
     source = select(ProductionJob.id, literal(employee_id), literal(planned, ProductionRun.planned_quantity.type),
-                    literal(workers), literal(instant), ProductionJob.kind).where(
+                    literal(workers, ProductionRun.workers.type), literal(instant), ProductionJob.kind,
+                    ProductionJob.output_options, literal(defect, ProductionRun.defect_quantity.type)).where(
         ProductionJob.id == job.id, ProductionJob.kind == job.kind, ProductionJob.name == job.name,
-        previous == latest_id, ~unfinished)
+        ProductionJob.deleted_at.is_(None), previous == latest_id, ~unfinished)
     inserted_id = db.session.scalar(db.insert(ProductionRun).from_select(
-        ["job_id", "user_id", "planned_quantity", "workers", "started_at", "kind"], source
+        ["job_id", "user_id", "planned_quantity", "workers", "started_at", "kind",
+         "output_options", "defect_quantity"], source
     ).returning(ProductionRun.id))
     return inserted_id is not None
 
@@ -165,24 +183,31 @@ def actual_finish_time(run, instant, overdue):
 
 
 def finish_run(run, instant, overdue):
-    actual = read_quantity("actual_quantity", "實際投入量")
-    defect = read_quantity("defect_quantity", "不良數量")
-    if defect > actual:
-        raise ValueError("不良數量不可超過實際投入量。")
+    reject_fields(INPUT_FIELDS)
+    if run.is_material:
+        values = material_output(run.output_options)
+    else:
+        reject_fields(OUTPUT_FIELDS)
+        actual = read_quantity("actual_quantity", "實際投入量")
+        defect = read_quantity("defect_quantity", "不良數量")
+        if defect > actual:
+            raise ValueError("不良數量不可超過實際投入量。")
+        values = dict(actual_quantity=actual, defect_quantity=defect, loss_rate=read_loss_rate(run.kind))
     ended = actual_finish_time(run, instant, overdue)
-    loss_rate = read_loss_rate(run.kind)
     finished = db.session.execute(update(ProductionRun).where(
         ProductionRun.id == run.id, ProductionRun.user_id == run.user_id, ProductionRun.job_id == run.job_id,
         ProductionRun.version == run.version, ProductionRun.deleted_at.is_(None), ProductionRun.ended_at.is_(None)
-    ).values(actual_quantity=actual, defect_quantity=defect, ended_at=ended, finished_recorded_at=instant,
-             loss_rate=loss_rate, version=ProductionRun.version + 1))
+    ).values(**values, ended_at=ended, finished_recorded_at=instant, version=ProductionRun.version + 1))
     return finished.rowcount == 1
 
 
 @bp.route("/j/<token>", methods=["GET", "POST"])
 def job(token):
-    item = db.first_or_404(select(ProductionJob).where(ProductionJob.token == token))
     employee = current_app.extensions["production_lock_user"]() if request.method == "POST" else g.user
+    query = select(ProductionJob).where(ProductionJob.token == token)
+    if request.method == "POST":
+        query = query.with_for_update(read=True).execution_options(populate_existing=True)
+    item = db.first_or_404(query)
     instant = utcnow()
     midnight = taipei_midnight_utc(instant)
     pending = db.session.scalars(open_runs(employee.id)).all()
@@ -198,6 +223,9 @@ def job(token):
             flash("請先完成最早一筆跨日報工的下工資料。", "warning")
             return redirect(url_for(".job", token=overdue.job.token), code=303)
     current = next((row for row in pending if row.job_id == item.id), None)
+    if item.deleted_at and not current:
+        flash("品項已刪除，無法上工。(Mặt hàng đã bị xóa, không thể bắt đầu.)", "warning")
+        return redirect(url_for(".home"), code=303)
     expected_id = current.id if current else db.session.scalar(select(func.coalesce(func.max(ProductionRun.id), 0)).where(
         ProductionRun.user_id == employee.id, ProductionRun.job_id == item.id, ProductionRun.deleted_at.is_(None)))
     revision = None if current else start_revision(employee.id, midnight, item)

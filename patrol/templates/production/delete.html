@@ -10,6 +10,13 @@
     <dt>{{ bi('紀錄編號', 'Mã bản ghi') }}</dt><dd>#{{ run.id }}</dd>
     <dt>{{ bi('品項', 'Mặt hàng') }}</dt><dd>{{ run.job.name }}</dd>
     <dt>{{ bi('種類', 'Loại') }}</dt><dd>{{ bi(run.kind_label, run.kind_vi) }}</dd>
+    {% if run.is_material %}
+      {% import 'production/_materials.html' as material %}
+      {{ material.summary(run) }}
+      {% if run.ended_at %}
+        <dt>{{ bi('產出品名', 'Tên sản phẩm đầu ra') }}</dt><dd>{{ run.output_name|material_label }} · {{ run.output_quantity }} {{ run.output_unit|material_label }}</dd>
+      {% endif %}
+    {% endif %}
     {% if run.loss_rate is not none %}
       <dt>{{ bi('損耗率', 'Tỷ lệ hao hụt') }}</dt><dd>{{ run.loss_rate|production_quantity }}%</dd>
     {% endif %}

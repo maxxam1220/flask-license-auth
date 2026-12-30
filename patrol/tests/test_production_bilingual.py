@@ -1,5 +1,5 @@
 """The shop floor sees both languages regardless of the patrol language preference."""
-from datetime import datetime
+from datetime import datetime, timedelta
 import re
 
 import pytest
@@ -12,6 +12,42 @@ from test_production_flow import finish_form, start_form
 
 def visible(html):
     return re.sub(r"<[^>]*>", "", html)
+
+
+def test_material_history_uses_kg_and_translates_only_the_selected_output(application, actors_only):
+    worker = actors_only["inspector"]
+    options = [{"name": "桑葚汁", "unit": "瓶"}, {"name": "桑葚肉", "unit": "包"}]
+    job = ProductionJob(name="桑葚", kind="semi", created_by_id=worker.id, output_options=options)
+    start = datetime(2026, 12, 10, 1)
+    done = ProductionRun(job=job, user=worker, kind="semi", output_options=options, started_at=start,
+                         ended_at=start + timedelta(hours=1), planned_quantity=10, defect_quantity=1,
+                         output_index=0, output_quantity=12, workers=3)
+    active = ProductionRun(job=job, user=worker, kind="semi", output_options=options, started_at=start + timedelta(hours=2),
+                           planned_quantity=6, defect_quantity=0)
+    db.session.add_all([job, done, active])
+    db.session.commit()
+    client = application.test_client()
+    login(client)
+    filters = {"date_from": "2026-12-10", "date_to": "2026-12-10"}
+    history = visible(client.get("/production/history", query_string=filters).text)
+    for text in ("桑葚(Dâu tằm)", "投入數量(Khối lượng đầu vào)", "原料良率(Tỷ lệ nguyên liệu đạt)",
+                 "產出品名(Tên sản phẩm đầu ra)", "產出數量(Số lượng đầu ra)", "桑葚汁(Nước dâu tằm)",
+                 "12 瓶(chai)", "9 KG", "90.00%", "進行中(Đang thực hiện)", "100.00%"):
+        assert text in history
+    assert not any(text in history for text in ("桑葚肉", "損耗率", "生產數量", "None", "刪除"))
+    active_html = client.get("/production/history", query_string={**filters, "run_id": active.id}).text
+    assert "桑葚汁" not in active_html and "6 KG" in active_html
+    assert "—" in active_html and f"/history/{active.id}/edit" in active_html
+
+    standard = ProductionRun(job=job, user=worker, kind="finished", started_at=start, ended_at=start,
+                             planned_quantity=7, actual_quantity=6, defect_quantity=1, workers=2)
+    legacy = ProductionRun(job=job, user=worker, kind="semi", started_at=start, ended_at=start,
+                           planned_quantity=8, actual_quantity=5, defect_quantity=1, workers=2, loss_rate=4)
+    db.session.add_all([standard, legacy])
+    db.session.commit()
+    mixed = visible(client.get("/production/history", query_string=filters).text)
+    assert "生產數量(Số lượng sản xuất)" in mixed and "12 瓶(chai)" in mixed
+    assert "舊版(Phiên bản cũ)" in mixed and "4.00%" in mixed and "8 KG" not in mixed
 
 
 @pytest.mark.parametrize("language", ["zh-Hant", "vi", "id"])
@@ -74,4 +110,5 @@ def test_history_pagination_and_errors_do_not_translate_analytics(application, a
     assert invalid.status_code == 400 and "Hãy nhập khoảng ngày hợp lệ." in invalid.text
     analysis = client.get("/production/analytics", query_string=filters).text.split("<main")[1].split("</main>")[0]
     assert "管理分析報表" in analysis and "下一頁" in analysis and "Trang sau" not in analysis
-    assert "種類(Loại)" in visible(analysis) and "損耗率(Tỷ lệ hao hụt)" in visible(analysis)
+    assert "製成品(Thành phẩm)" in visible(analysis) and "半成品(Bán thành phẩm)" in visible(analysis)
+    assert "損耗率" not in analysis

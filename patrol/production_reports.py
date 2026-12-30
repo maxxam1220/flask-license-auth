@@ -14,9 +14,14 @@ from production_models import KIND_LABELS, KIND_OPTIONS, ProductionJob, Producti
 # Keep the first ten columns stable for existing spreadsheets.
 DAILY_HEADERS = ("日期", "品項", "已完工", "進行中", "投入人次", "生產數量", "實際投入量", "不良數量", "不良率", "工時",
                  "種類", "損耗率")
+SEMI_HEADERS = ("日期", "原料品項", "已完工", "進行中", "投入數量(KG)", "不良數量(KG)", "實際投入量(KG)", "原料良率",
+                "產出品名", "產出數量", "單位", "投入人數", "工時", "舊版生產數量", "舊版實際投入量", "舊版不良數量",
+                "舊版不良率", "舊版損耗率")
 HEADER_NOTES = {
     "種類": "種類(Loại)\n製成品(Thành phẩm)\n半成品(Bán thành phẩm)",
-    "損耗率": "損耗率(Tỷ lệ hao hụt)\n僅半成品下工時填寫。\nChỉ nhập khi kết thúc công việc với bán thành phẩm.",
+    "損耗率": "損耗率(Tỷ lệ hao hụt)\n製成品留白。\nĐể trống đối với thành phẩm.",
+    "舊版損耗率": "損耗率(Tỷ lệ hao hụt)\n僅供舊版半成品紀錄。\nChỉ áp dụng cho bản ghi bán thành phẩm cũ.",
+    "原料良率": "原料良率(Tỷ lệ nguyên liệu đạt)\n實際投入量 ÷ 投入數量。\nKhối lượng thực tế ÷ Khối lượng đầu vào.",
 }
 
 
@@ -30,7 +35,7 @@ def _positive_id(raw):
     return int(raw)
 
 
-def _report_selection(*, show_choices=True):
+def _report_selection(*, show_choices=True, tabbed=False):
     today = datetime.now(TAIPEI).date()
     try:
         first = date.fromisoformat(request.args["date_from"]) if "date_from" in request.args else today - timedelta(days=29)
@@ -50,13 +55,19 @@ def _report_selection(*, show_choices=True):
         abort(400, description="請選擇有效的品項種類。")
     if kind:
         filters["kind"] = kind
-        conditions.append(ProductionRun.kind == kind)
+        # The management tabs and both Excel sheets share a single ID cutoff.
+        if not tabbed:
+            conditions.append(ProductionRun.kind == kind)
     jobs_query = select(ProductionJob.id, ProductionJob.name)
-    if not can_manage_reports(g.user):
+    job_runs = select(ProductionRun.id).where(ProductionRun.job_id == ProductionJob.id)
+    if can_manage_reports(g.user):
+        # Keep a retired QR selectable for history, including the return link
+        # after the administrator deletes its last run.
+        jobs_query = jobs_query.where(ProductionJob.deleted_at.is_(None) | job_runs.exists())
+    else:
         conditions.append(ProductionRun.user_id == g.user.id)
-        jobs_query = jobs_query.where(select(ProductionRun.id).where(
-            ProductionRun.job_id == ProductionJob.id, ProductionRun.user_id == g.user.id,
-            ProductionRun.deleted_at.is_(None)).exists())
+        jobs_query = jobs_query.where(job_runs.where(ProductionRun.user_id == g.user.id,
+                                                     ProductionRun.deleted_at.is_(None)).exists())
     job_id = None
     if raw_job := request.args.get("job_id"):
         job_id = _positive_id(raw_job)
@@ -135,18 +146,51 @@ def loss_ratio(run):
     return run.loss_rate / 100
 
 
-def _analytics_row(run):
+def _run_columns(run):
     day = run.started_at.replace(tzinfo=timezone.utc).astimezone(TAIPEI).date()
     finished = run.ended_at is not None
+    return day, run.job.name, int(finished), int(not finished)
+
+
+def _duration_days(run):
     seconds = _work_seconds(run)
-    return (day, run.job.name, int(finished), int(not finished), run.workers, run.planned_quantity,
-            run.actual_quantity, run.defect_quantity, defect_rate(run), seconds / 86400 if finished else None,
-            run.kind_label, loss_ratio(run))
+    return seconds / 86400 if seconds is not None else None
+
+
+def _analytics_row(run):
+    return (*_run_columns(run), run.workers, run.planned_quantity, run.actual_quantity, run.defect_quantity,
+            defect_rate(run), _duration_days(run), run.kind_label, loss_ratio(run))
+
+
+def _semi_row(run):
+    # Pre-conversion quantities have no recorded unit. Never relabel them as KG.
+    if run.is_material:
+        material = (run.planned_quantity, run.defect_quantity, run.net_kg, run.yield_ratio,
+                    run.output_name, run.output_quantity, run.output_unit)
+        legacy = (None,) * 5
+    else:
+        material = (None,) * 7
+        legacy = (run.planned_quantity, run.actual_quantity, run.defect_quantity, defect_rate(run), loss_ratio(run))
+    return (*_run_columns(run), *material, run.workers, _duration_days(run), *legacy)
+
+
+def split_analytics_rows():
+    """Read both cloud tabs from the same statement, preserving duplicate runs in start order."""
+    query = _analytics_query([ProductionRun.deleted_at.is_(None)]).execution_options(yield_per=256)
+    finished, semi = [], []
+    with db.session.scalars(query) as runs:
+        for run in runs:
+            if run.kind == "semi":
+                semi.append(_semi_row(run))
+            else:
+                finished.append(_analytics_row(run))
+    return finished, semi
 
 
 def daily_analytics_rows():
-    """Return one row per undeleted run, including runs with identical displayed values."""
-    query = _analytics_query([ProductionRun.deleted_at.is_(None)]).execution_options(yield_per=256)
+    """Legacy single-table format, restricted to the original workflow."""
+    query = _analytics_query([ProductionRun.deleted_at.is_(None), ProductionRun.output_options.is_(None)])
+    query = query.execution_options(yield_per=256)
     with db.session.scalars(query) as runs:
         return [_analytics_row(run) for run in runs]
 
@@ -159,8 +203,9 @@ def _analytics_download(filters, jobs, rows):
     from issue_export import HEADING, NAVY
 
     book = Workbook(write_only=True)
-    stats = book.create_sheet("品項統計")
+    sheets = {kind: book.create_sheet(label) for kind, label in KIND_LABELS.items()}
     criteria = book.create_sheet("查詢條件")
+    book.active = sheets[filters["kind"]]
 
     def cell(sheet, value, *, heading=False, number_format=None):
         result = WriteOnlyCell(sheet, value=value)
@@ -175,24 +220,38 @@ def _analytics_download(filters, jobs, rows):
             result.number_format = number_format
         return result
 
-    def quantity(value):
-        if value is None:
-            return None
-        return cell(stats, value, number_format="#,##0" if value == value.to_integral_value() else "#,##0.0##")
+    def data_cell(sheet, label, value):
+        if label == "日期":
+            fmt = "yyyy-mm-dd"
+        elif label == "工時":
+            fmt = "[h]:mm:ss"
+        elif label.endswith("率"):
+            fmt = "0.00%"
+        elif isinstance(value, Decimal):
+            fmt = "#,##0" if value == value.to_integral_value() else "#,##0.0##"
+        else:
+            fmt = None
+        return cell(sheet, value, number_format=fmt)
 
-    stats.freeze_panes = "C2"
-    for i, width in enumerate((14, 40, 14, 14, 16, 20, 20, 20, 14, 16, 14, 14), 1):
-        stats.column_dimensions[get_column_letter(i)].width = width
-    stats.append([cell(stats, label, heading=True) for label in DAILY_HEADERS])
+    headers = {"finished": DAILY_HEADERS, "semi": SEMI_HEADERS}
+    widths = {"finished": (14, 40, 14, 14, 16, 20, 20, 20, 14, 16, 14, 14),
+              "semi": (14, 40, 14, 14, 20, 20, 22, 16, 40, 18, 12, 16, 16, 20, 22, 20, 16, 16)}
+    counts = dict.fromkeys(sheets, 0)
+    for kind, sheet in sheets.items():
+        sheet.freeze_panes = "C2"
+        for i, width in enumerate(widths[kind], 1):
+            sheet.column_dimensions[get_column_letter(i)].width = width
+        sheet.append([cell(sheet, label, heading=True) for label in headers[kind]])
     runs = finished = 0
     for run in rows:
-        day, name, done, active, workers, planned, actual, defects, rate, duration, kind, loss = _analytics_row(run)
-        stats.append([cell(stats, day, number_format="yyyy-mm-dd"), cell(stats, name), done, active, workers,
-                      quantity(planned), quantity(actual), quantity(defects), cell(stats, rate, number_format="0.00%"),
-                      cell(stats, duration, number_format="[h]:mm:ss"), kind, cell(stats, loss, number_format="0.00%")])
+        sheet = sheets[run.kind]
+        values = _semi_row(run) if run.kind == "semi" else _analytics_row(run)
+        sheet.append([data_cell(sheet, label, value) for label, value in zip(headers[run.kind], values, strict=True)])
+        counts[run.kind] += 1
         runs += 1
-        finished += done
-    stats.auto_filter.ref = f"A1:{get_column_letter(len(DAILY_HEADERS))}{runs + 1}"
+        finished += int(run.ended_at is not None)
+    for kind, sheet in sheets.items():
+        sheet.auto_filter.ref = f"A1:{get_column_letter(len(headers[kind]))}{counts[kind] + 1}"
 
     criteria.column_dimensions["A"].width = 22
     criteria.column_dimensions["B"].width = 86
@@ -200,15 +259,19 @@ def _analytics_download(filters, jobs, rows):
     for key, label in (("date_from", "上工日期起"), ("date_to", "上工日期迄")):
         criteria.append([label, cell(criteria, date.fromisoformat(filters[key]), number_format="yyyy-mm-dd")])
     criteria.append(["品項", cell(criteria, jobs[0].name if filters.get("job_id") else "全部品項")])
-    criteria.append(["種類", KIND_LABELS.get(filters.get("kind"), "全部種類")])
+    criteria.append(["種類", "全部種類"])
     criteria.append(["匯出時間", cell(criteria, datetime.now(TAIPEI).replace(tzinfo=None), number_format="yyyy-mm-dd hh:mm:ss")])
     criteria.append(["報工筆數", runs])
     criteria.append(["已完工筆數", finished])
     criteria.append(["進行中筆數", runs - finished])
+    for kind, count in counts.items():
+        criteria.append([KIND_LABELS[kind] + "筆數", count])
     criteria.append(["日期歸屬", "所有作業歸入上工日，包含跨日作業。"])
-    criteria.append(["數量統計", "投入人次與生產數量包含進行中的作業。實際投入量與不良數量僅計入已完工作業。"])
-    criteria.append(["不良率", "每筆報工的不良數量除以實際投入量。實際投入量為零或尚未下工時留白。"])
-    criteria.append(["損耗率", "半成品下工時填寫的百分比。製成品與進行中的紀錄留白。"])
+    criteria.append(["製成品與舊版半成品", "上工記錄生產數量與投入人數，下工記錄實際投入量與不良數量。"])
+    criteria.append(["不良率", "製成品與舊版半成品的不良數量除以實際投入量。實際投入量為零或尚未下工時留白。"])
+    criteria.append(["舊版損耗率", "僅保留舊版半成品下工時填寫的百分比。"])
+    criteria.append(["半成品", "上工記錄原料投入與不良公斤數，實際投入量為兩者之差。下工記錄單一產出品項、數量、單位及投入人數。"])
+    criteria.append(["原料良率", "實際投入量（KG）除以投入數量（KG）。舊版紀錄留白。"])
     criteria.append(["工時", "每筆報工從上工到實際下工的經過時間，以秒為單位四捨五入。進行中的紀錄留白。"])
     criteria.append(["資料範圍", "沿用查詢時的報工編號上限，採用匯出時最新更正資料，排除已刪除紀錄。"])
     criteria.append(["報工編號上限", filters["through_id"]])
@@ -252,11 +315,14 @@ def register_reports(bp):
         if not can_manage_reports(g.user):
             abort(403, description="僅限系統管理員查看製造報工分析。")
         export = request.endpoint == "production.export_analytics"
-        filters, conditions, jobs = _report_selection(show_choices=not export)
-        query = _analytics_query(conditions)
+        filters, conditions, jobs = _report_selection(show_choices=not export, tabbed=True)
+        kind = filters.setdefault("kind", "finished")
         if export:
+            query = _analytics_query(conditions)
             with db.session.scalars(query.execution_options(yield_per=256)) as rows:
                 return _analytics_download(filters, jobs, rows)
+        conditions.append(ProductionRun.kind == kind)
+        query = _analytics_query(conditions)
         runs, finished = db.session.execute(select(func.count(ProductionRun.id), func.count(ProductionRun.ended_at))
                                             .where(*conditions)).one()
         page = _report_page(query, total=runs)

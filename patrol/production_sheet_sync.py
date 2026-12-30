@@ -10,8 +10,8 @@ from flask import current_app
 from sqlalchemy import func, select
 
 from models import db
-from production_reports import daily_analytics_rows
-from production_sheet_client import ProductionSheetClient, SheetSyncError
+from production_reports import split_analytics_rows
+from production_sheet_client import ProductionSheetClient, SEMI_SHEET_ID, SheetSyncError
 
 
 logger = logging.getLogger("patrol.production_sheets")
@@ -33,9 +33,10 @@ def _publish(client):
         if db.engine.dialect.name == "postgresql":
             if not db.session.scalar(select(func.pg_try_advisory_xact_lock(SYNC_LOCK))):
                 return False
-        rows = daily_analytics_rows()
-        updated = client.sync(rows)
-    logger.info("Production Sheets %s, %d runs", "updated" if updated else "verified", len(rows))
+        finished, semi = split_analytics_rows()
+        updated = client.sync(finished, semi)
+    logger.info("Production Sheets %s, %d finished-product and %d semi-finished runs",
+                "updated" if updated else "verified", len(finished), len(semi))
     return True
 
 
@@ -66,7 +67,9 @@ def configure_sheet_sync(app):
     spreadsheet_id = os.environ.get("PRODUCTION_SHEET_ID", "").strip()
     if not re.fullmatch(r"[A-Za-z0-9_-]+", spreadsheet_id):
         return
-    app.config["PRODUCTION_SHEET_URL"] = f"https://docs.google.com/spreadsheets/d/{spreadsheet_id}/edit?gid=0#gid=0"
+    url = f"https://docs.google.com/spreadsheets/d/{spreadsheet_id}/edit"
+    app.config["PRODUCTION_SHEET_URL"] = f"{url}?gid=0#gid=0"
+    app.config["PRODUCTION_SEMI_SHEET_URL"] = f"{url}?gid={SEMI_SHEET_ID}#gid={SEMI_SHEET_ID}"
     # Keep the configured admin link for previews, but never publish a local
     # or staging database to the company workbook, even with credentials set.
     if app.testing or app.config.get("APP_ENV") != "production":

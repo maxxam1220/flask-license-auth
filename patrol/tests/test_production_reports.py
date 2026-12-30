@@ -10,7 +10,7 @@ from openpyxl import load_workbook
 
 from models import User, db
 from production_models import ProductionJob, ProductionRun
-from production_reports import DAILY_HEADERS, daily_analytics_rows
+from production_reports import DAILY_HEADERS, SEMI_HEADERS, daily_analytics_rows, split_analytics_rows
 from test_app import actors_only, application, login, make_test_users, rendered_contexts
 from test_postgres_features import postgres_app
 
@@ -131,6 +131,106 @@ def read_export(response):
         response.close()
 
 
+def test_material_run_snapshots_and_legacy_quantities_in_both_tabs(application, records):
+    worker = records["midnight"].user
+    options = [{"name": "桑葚汁", "unit": "瓶"}, {"name": "桑葚肉", "unit": "包"}]
+    job = ProductionJob(name="桑葚", kind="semi", output_options=options, created_by_id=worker.id)
+    start = datetime(2026, 12, 10, 2)
+    done = ProductionRun(job=job, user=worker, kind="semi", started_at=start, ended_at=start + timedelta(hours=2),
+                         planned_quantity=Decimal("12.5"), defect_quantity=Decimal("0.125"), workers=5,
+                         output_options=options, output_index=1, output_quantity=31)
+    ongoing = ProductionRun(job=job, user=worker, kind="semi", started_at=start + timedelta(hours=2),
+                            planned_quantity=Decimal("12.5"), defect_quantity=0, output_options=options)
+    records["midnight"].kind, records["midnight"].loss_rate = "semi", Decimal("2.5")
+    db.session.add_all([job, done, ongoing])
+    db.session.commit()
+    # Changing the item or retiring a QR must not move existing runs or change the output.
+    job.kind, job.output_options, job.deleted_at = "finished", None, start + timedelta(days=1)
+    db.session.commit()
+
+    finished, semi = split_analytics_rows()
+    day = date(2026, 12, 10)
+    assert finished == [row for row in daily_analytics_rows() if row[10] == "製成品"]
+    assert semi == [
+        (day, "分裝測試", 1, 0, *(None,) * 7, 3, 50 / 1440, Decimal("12.345"), Decimal("8.5"),
+         Decimal(".25"), Decimal(".25") / Decimal("8.5"), Decimal(".025")),
+        (day, "桑葚", 1, 0, Decimal("12.5"), Decimal(".125"), Decimal("12.375"), Decimal(".99"),
+         "桑葚肉", 31, "包", 5, 2 / 24, *(None,) * 5),
+        (day, "桑葚", 0, 1, Decimal("12.5"), 0, Decimal("12.5"), 1, *(None,) * 10),
+    ]
+
+    client = application.test_client()
+    login(client, "manager")
+    with rendered_contexts(application) as rendered:
+        result = client.get("/production/analytics", query_string=DAY)
+        assert all(run.kind == "finished" for run in rendered[-1][1]["report"])
+        assert "原料良率" not in result.text and "損耗率" not in result.text
+        assert rendered[-1][1]["through_id"] == ongoing.id
+        tab = unescape(re.search(r'href="([^"]+/analytics\?[^"]*kind=semi[^"]*)"', result.text)[1])
+        result = client.get(tab)
+        assert [row.id for row in rendered[-1][1]["report"]] == [records["midnight"].id, done.id, ongoing.id]
+        assert "共 3 筆 · 已完工 2 筆 · 進行中 1 筆" in result.text
+        materials, legacy = result.text.split("舊版半成品")
+        for value in ("12.375 KG", "0.125 KG", "99.00%", "桑葚肉", "31 包", "2:00:00", "100.00%"):
+            assert value in materials
+        assert "桑葚汁" not in materials and "損耗率" not in materials and "None" not in materials
+        assert "損耗率" in legacy and "2.50%" in legacy and " KG" not in legacy
+        details = unescape(re.search(r'href="([^"]+/history\?[^"]*run_id=[^"]*)"', materials)[1])
+        assert "99.00%" in client.get(details).text
+        assert [row.id for row in rendered[-1][1]["page"].items] == [done.id]
+
+    # The cutoff applies to both sheets, even for downloads from the opposite tab.
+    by_job = client.get("/production/analytics", query_string={**DAY, "job_id": job.id})
+    assert "沒有符合條件" in by_job.text
+    db.session.add(ProductionRun(job=job, user=worker, kind="semi", started_at=start, ended_at=start,
+                                 planned_quantity=10, defect_quantity=0, workers=4, output_options=options,
+                                 output_index=0, output_quantity=123))
+    db.session.commit()
+    book = read_export(client.get(export_link(by_job)))
+    try:
+        stats = book["半成品"]
+        assert book["製成品"].max_row == 1
+        assert stats.auto_filter.ref == "A1:R3" and stats.freeze_panes == "C2"
+        header, first, pending = list(stats.values)
+        assert header == SEMI_HEADERS
+        assert first == (datetime(2026, 12, 10), "桑葚", 1, 0, 12.5, .125, 12.375, .99,
+                         "桑葚肉", 31, "包", 5, timedelta(hours=2), *(None,) * 5)
+        assert pending == (datetime(2026, 12, 10), "桑葚", 0, 1, 12.5, 0, 12.5, 1, *(None,) * 10)
+        assert stats["H2"].number_format == "0.00%" and stats["M2"].number_format == "[h]:mm:ss"
+        assert dict(book["查詢條件"].values)["半成品筆數"] == 2
+    finally:
+        book.close()
+
+    done.deleted_at = start + timedelta(days=2)
+    ongoing.defect_quantity = Decimal("12.5")
+    db.session.commit()
+    _, corrected = split_analytics_rows()
+    assert all(row[8] != "桑葚肉" for row in corrected) and corrected[-1][6:8] == (0, 0)
+
+
+def test_material_zero_output_rounding_and_excel_text_safety(application, actors_only):
+    user = actors_only["inspector"]
+    job = ProductionJob(name="新原料", kind="semi", created_by_id=user.id)
+    start = datetime(2026, 12, 10, 15, 59)
+    run = ProductionRun(job=job, user=user, kind="semi", started_at=start, ended_at=start + timedelta(minutes=15),
+                        planned_quantity=800, defect_quantity=799, workers=3, output_index=0, output_quantity=0,
+                        output_options=[{"name": "=1+1", "unit": "#N/A"}])
+    db.session.add_all([job, run])
+    db.session.commit()
+    client = application.test_client()
+    login(client, "manager")
+    report = client.get("/production/analytics", query_string={**DAY, "kind": "semi"})
+    assert "0.13%" in report.text and "0 #N/A" in report.text and "損耗率" not in report.text
+    book = read_export(client.get(export_link(report)))
+    try:
+        sheet = book["半成品"]
+        assert sheet["H2"].value == .00125 and sheet["M2"].value == timedelta(minutes=15)
+        assert sheet["I2"].data_type == sheet["K2"].data_type == "s"
+        assert [c.value for c in sheet[2][8:11]] == ["=1+1", 0, "#N/A"]
+    finally:
+        book.close()
+
+
 def test_kind_filter_uses_run_snapshot_and_preserves_zero_loss_across_reports(application, records):
     # This item is currently a finished product. Earlier semi-finished runs
     # must remain visible under their original kind, including pending work.
@@ -156,7 +256,7 @@ def test_kind_filter_uses_run_snapshot_and_preserves_zero_loss_across_reports(ap
         result = client.get("/production/analytics", query_string=query)
         assert "共 3 筆 · 已完工 2 筆 · 進行中 1 筆" in result.text
         assert "2.50%" in result.text and "0.00%" in result.text
-        assert 'value="semi" selected>半成品(Bán thành phẩm)' in result.text
+        assert 'name="kind" value="semi"' in result.text and 'aria-current="page"><span class="production-pair">半成品' in result.text
         assert re.sub(r"<[^>]*>", "", result.text.split("<tbody>")[1]).count("半成品(Bán thành phẩm)") == 3
         detail = unescape(re.search(r'href="([^"]*/production/history\?[^"]*run_id=[^"]+)"', result.text)[1])
         assert parse_qs(urlsplit(detail).query)["kind"] == ["semi"]
@@ -164,18 +264,21 @@ def test_kind_filter_uses_run_snapshot_and_preserves_zero_loss_across_reports(ap
         assert [r.id for r in rendered[-1][1]["page"].items] == [records["midnight"].id]
         finished = client.get("/production/analytics", query_string={**DAY, "kind": "finished"})
         assert [r.id for r in rendered[-1][1]["report"]] == [records["overnight"].id]
-        assert 'value="finished" selected>製成品(Thành phẩm)' in finished.text
+        assert 'name="kind" value="finished"' in finished.text and 'aria-current="page"><span class="production-pair">製成品' in finished.text
         assert "2.50%" not in finished.text and "0.00%" not in finished.text
 
     link = export_link(result)
     assert parse_qs(urlsplit(link).query)["kind"] == ["semi"]
     book = read_export(client.get(link))
     try:
-        assert dict(book["查詢條件"].values)["種類"] == "半成品"
-        stats = book["品項統計"]
-        assert "Bán thành phẩm" in stats["K1"].comment.text and "Tỷ lệ hao hụt" in stats["L1"].comment.text
-        assert [row[10:] for row in list(stats.values)[1:]] == [("半成品", .025), ("半成品", 0), ("半成品", None)]
-        assert all(c.data_type == "n" and c.number_format == "0.00%" for c in stats["L"][1:])
+        assert book.active.title == "半成品"
+        assert dict(book["查詢條件"].values)["種類"] == "全部種類"
+        assert book["製成品"].max_row == 2
+        stats = book["半成品"]
+        assert "Bán thành phẩm" in book["製成品"]["K1"].comment.text and "Tỷ lệ hao hụt" in stats["R1"].comment.text
+        assert [row[17] for row in list(stats.values)[1:]] == [.025, 0, None]
+        assert all(row[4:11] == (None,) * 7 for row in list(stats.values)[1:])
+        assert all(c.data_type == "n" and c.number_format == "0.00%" for c in stats["R"][1:])
     finally:
         book.close()
 
@@ -195,7 +298,8 @@ def test_xlsx_matches_filters_and_screen_upper_bound_and_applies_corrections(app
     db.session.commit()
     link = export_link(client.get("/production/analytics", query_string={**DAY, "job_id": job.id}))
     assert parse_qs(urlsplit(link).query) == {"date_from": [DAY["date_from"]], "date_to": [DAY["date_to"]],
-                                              "job_id": [str(job.id)], "through_id": [str(records["ongoing"].id)]}
+                                              "job_id": [str(job.id)], "through_id": [str(records["ongoing"].id)],
+                                              "kind": ["finished"]}
     # Same-day new entries are beyond the screen's ID boundary. Corrections
     # and soft deletions of entries already in scope apply immediately.
     db.session.add(ProductionRun(job_id=job.id, user_id=records["midnight"].user_id, planned_quantity=500,
@@ -206,8 +310,9 @@ def test_xlsx_matches_filters_and_screen_upper_bound_and_applies_corrections(app
     db.session.commit()
     workbook = read_export(client.get(link))
     try:
-        assert workbook.sheetnames == ["品項統計", "查詢條件"]
-        stats = workbook["品項統計"]
+        assert workbook.sheetnames == ["製成品", "半成品", "查詢條件"]
+        assert workbook.active.title == "製成品" and workbook["半成品"].max_row == 1
+        stats = workbook["製成品"]
         header, row, ongoing = list(stats.rows)
         assert tuple(cell.value for cell in header) == DAILY_HEADERS
         assert [cell.value for cell in row[:8]] == [datetime(2026, 12, 10), "=1+1", 1, 0, 3, 12.345, 8.125, .25]
@@ -252,13 +357,13 @@ def test_xlsx_access_control_empty_cutoff_and_zero_output(application, records):
     db.session.commit()
     empty = read_export(client.get(empty_link))
     try:
-        assert empty["品項統計"].max_row == 1
+        assert empty["製成品"].max_row == empty["半成品"].max_row == 1
     finally:
         empty.close()
 
     output = read_export(client.get(path, query_string=empty_day))
     try:
-        _, row = list(output["品項統計"].rows)
+        _, row = list(output["製成品"].rows)
         assert [cell.value for cell in row[2:]] == [1, 0, 1, 1, 0, 0, None, timedelta(hours=1), "製成品", None]
         assert {label: value for label, value in output["查詢條件"].values}["品項"] == "全部品項"
     finally:
@@ -282,6 +387,13 @@ def test_soft_deleted_runs_do_not_appear_in_history_personal_job_choices_or_anal
         row, = rendered[-1][1]["report"]
         assert row.id == records["overnight"].id and row.actual_quantity == Decimal("1.5")
         assert rendered[-1][1]["through_id"] == records["overnight"].id
+        # An admin may return to the same filter after deleting the final
+        # record of a retired QR. No record should reappear or cause a 400.
+        records["job"].deleted_at = records["overnight"].deleted_at = datetime(2026, 12, 11, 0, 2)
+        db.session.commit()
+        for path in ("history", "analytics"):
+            response = client.get(f"/production/{path}", query_string={**DAY, "job_id": records["job"].id})
+            assert response.status_code == 200 and not rendered[-1][1]["page"].items
 
 
 def test_postgres_streams_individual_numeric_values_into_excel(postgres_app):
@@ -300,11 +412,11 @@ def test_postgres_streams_individual_numeric_values_into_excel(postgres_app):
     login(client, "manager")
     report = read_export(client.get("/production/analytics/export.xlsx", query_string=DAY))
     try:
-        _, row = list(report["品項統計"].rows)
+        _, row = list(report["半成品"].rows)
         assert [cell.value for cell in row] == [
-            datetime(2026, 12, 10), "#N/A", 1, 0, 3, .125, .1, .025, .25, timedelta(minutes=20), "半成品", .025]
+            datetime(2026, 12, 10), "#N/A", 1, 0, *([None] * 7), 3, timedelta(minutes=20), .125, .1, .025, .25, .025]
         assert row[1].data_type == "s"
-        assert row[8].number_format == row[11].number_format == "0.00%" and row[9].number_format == "[h]:mm:ss"
+        assert row[16].number_format == row[17].number_format == "0.00%" and row[12].number_format == "[h]:mm:ss"
     finally:
         report.close()
 
@@ -400,7 +512,7 @@ def test_paged_runs_keep_duplicate_rows_total_counts_and_elapsed_work_time(appli
             assert context["work_duration"](runs[0]) == "2:00:00"
     export = read_export(client.get("/production/analytics/export.xlsx", query_string=DAY))
     try:
-        stats = list(export["品項統計"].values)
+        stats = list(export["製成品"].values)
         assert len(stats) == 53 and stats[1:51] == [stats[1]] * 50
         assert [r[9] for r in (stats[1], stats[51], stats[52])] == [
             timedelta(hours=2), None, timedelta(hours=28, seconds=1)]
@@ -436,7 +548,7 @@ def test_defect_percentage_rounds_half_up_without_losing_precision_in_exports(ap
     assert daily_analytics_rows()[1][8] == Decimal("0.00125")
     book = read_export(client.get(export_link(report)))
     try:
-        defect = book["品項統計"]["I2"]
+        defect = book["製成品"]["I2"]
         assert defect.value == .00125 and defect.number_format == "0.00%"
     finally:
         book.close()

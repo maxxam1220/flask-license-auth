@@ -1,4 +1,6 @@
 """Exercise synchronization without sending test data to Google."""
+from datetime import datetime
+from decimal import Decimal
 from threading import Event
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -10,10 +12,12 @@ from sqlalchemy import func, select
 import production_sheet_sync as sync
 from models import db
 from production_models import ProductionJob, ProductionRun
+from production_reports import SEMI_HEADERS, daily_analytics_rows
 from test_app import actors_only, application, login
 from test_postgres_features import postgres_app
 from test_production_flow import finish_form, start_form
 from test_production_maintenance import edit_fields, path, revision
+from test_production_sheet_client import GridSession, target
 
 
 def test_admin_can_open_the_configured_sheet_beside_excel_export(application, actors_only, monkeypatch):
@@ -25,6 +29,9 @@ def test_admin_can_open_the_configured_sheet_beside_excel_export(application, ac
     assert html.index("匯出 Excel</a>") < html.index("雲端資料</a>")
     assert ('href="https://docs.google.com/spreadsheets/d/configured-report_42/edit?gid=0#gid=0" '
             'target="_blank" rel="noopener noreferrer">雲端資料</a>') in html
+    semi = client.get("/production/analytics?kind=semi").text
+    assert ('href="https://docs.google.com/spreadsheets/d/configured-report_42/edit?gid=27081234#gid=27081234" '
+            'target="_blank" rel="noopener noreferrer">雲端資料</a>') in semi
     login(client, "inspector")
     assert "configured-report_42" not in client.get("/production/history").text
     assert client.get("/production/analytics").status_code == 403
@@ -71,6 +78,43 @@ def test_restart_retries_without_logging_sensitive_data(application, monkeypatch
     assert "private-token" not in caplog.text
 
 
+def test_publisher_reads_one_sqlite_snapshot_and_updates_both_tabs(application, actors_only, target):
+    client, api = target
+    worker = actors_only["inspector"].id
+    job = ProductionJob(name="桑葚", created_by_id=worker, kind="semi")
+    options = [{"name": "桑葚汁", "unit": "瓶"}, {"name": "桑葚肉", "unit": "包"}]
+    start, end = datetime(2026, 12, 10, 0), datetime(2026, 12, 10, 2)
+    # The same item used each workflow. Only the run's own snapshot should
+    # decide its tab and units, even after changing the item configuration.
+    db.session.add_all([
+        ProductionRun(job=job, user_id=worker, kind="finished", planned_quantity=30, workers=3,
+                      started_at=start, ended_at=end, actual_quantity=30, defect_quantity=0),
+        ProductionRun(job=job, user_id=worker, kind="semi", planned_quantity=20, workers=4,
+                      started_at=start, ended_at=end, actual_quantity=18, defect_quantity=1, loss_rate=Decimal("2.5")),
+        ProductionRun(job=job, user_id=worker, kind="semi", planned_quantity=10, started_at=start,
+                      output_options=options, defect_quantity=Decimal("0.125")),
+    ])
+    db.session.commit()
+    assert client.sync(daily_analytics_rows())
+    db.session.remove()
+    semi = api.tabs[27081234] = GridSession(27081234, SEMI_HEADERS)
+    assert sync._publish(client) and len(api.batches) == 2
+    assert api.grid[1][10]["userEnteredValue"] == {"stringValue": "製成品"}
+    assert "userEnteredValue" not in api.grid[2][10]
+    assert semi.grid[1][17]["userEnteredValue"] == {"numberValue": .025}
+    assert semi.grid[2][6]["userEnteredValue"] == {"numberValue": 9.875}
+    assert semi.grid[2][7]["userEnteredValue"] == {"numberValue": .9875}
+    assert all("userEnteredValue" not in c for c in semi.grid[2][8:18])
+    run = db.session.scalars(select(ProductionRun).where(ProductionRun.ended_at.is_(None))).one()
+    run.ended_at, run.output_index, run.output_quantity, run.workers = end, 1, 45, 5
+    db.session.commit()
+    assert sync._publish(client) and len(api.batches) == 3
+    assert [cell["userEnteredValue"] for cell in semi.grid[2][8:12]] == [
+        {"stringValue": "桑葚肉"}, {"numberValue": 45}, {"stringValue": "包"}, {"numberValue": 5}]
+    assert semi.grid[2][12]["userEnteredValue"]["numberValue"] == pytest.approx(2 / 24)
+    assert sync._publish(client) and len(api.batches) == 3
+
+
 def test_parallel_deployments_publish_one_snapshot_at_a_time(postgres_app):
     client = Mock()
     with postgres_app.app_context():
@@ -79,7 +123,7 @@ def test_parallel_deployments_publish_one_snapshot_at_a_time(postgres_app):
             assert not sync._publish(client)
             client.sync.assert_not_called()
         assert sync._publish(client)
-        client.sync.assert_called_once_with([])
+        client.sync.assert_called_once_with([], [])
 
 
 @pytest.mark.parametrize("environment,testing,enabled", [
@@ -102,6 +146,7 @@ def test_only_production_web_traffic_starts_sheet_worker(monkeypatch, environmen
     monkeypatch.setattr(sync, "Thread", thread)
     sync.configure_sheet_sync(app)
     assert "/fixture-report/" in app.config["PRODUCTION_SHEET_URL"]
+    assert app.config["PRODUCTION_SEMI_SHEET_URL"].endswith("/fixture-report/edit?gid=27081234#gid=27081234")
     thread.return_value.start.assert_not_called()
     app.test_client().get("/")
     if enabled:

@@ -1,8 +1,9 @@
 {% extends 'production/base.html' %}
+{% import 'production/_materials.html' as material %}
 {% from 'production/_bilingual.html' import bi, kind_tag %}
 {% set title = item.name %}
 {% block content %}
-<div class="page-heading"><h1>{{ item.name }}</h1></div>
+<div class="page-heading"><h1>{{ item.name|material_label }}</h1></div>
 {% include 'production/_run_form.html' %}
 {% if today_runs %}
 <section class="panel">
@@ -10,10 +11,14 @@
   <ul class="production-run-list">
     {% for other in today_runs %}
     <li>
-      <div><strong>{{ other.job.name }}</strong> {{ kind_tag(other) }}</div>
+      <div><strong>{{ other.job.name|material_label }}</strong> {{ kind_tag(other) }}</div>
       <div>{{ bi('上工時間', 'Giờ bắt đầu') }} <time>{{ other.started_at|localtime }}</time></div>
+      {% if other.is_material %}
+      <dl class="production-run-details">{{ material.summary(other) }}</dl>
+      {% else %}
       <div>{{ bi('生產數量', 'Số lượng sản xuất') }} {{ other.planned_quantity|production_quantity }}</div>
       <div>{{ bi('投入人數', 'Số người tham gia') }} {{ other.workers }} {{ bi('人', 'người') }}</div>
+      {% endif %}
       <a class="button button-secondary" href="{{ url_for('.job', token=other.job.token) }}" aria-label="填寫 {{ other.job.name }} 的下工資料(Nhập thông tin kết thúc cho {{ other.job.name }})">{{ bi('填寫下工資料', 'Nhập thông tin kết thúc') }}</a>
     </li>
     {% endfor %}

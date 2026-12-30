@@ -10,6 +10,8 @@ from sqlalchemy.orm.exc import StaleDataError
 from werkzeug.exceptions import BadRequest
 
 from models import AuditLog, TAIPEI, db, utcnow
+from production_materials import (INPUT_FIELDS, OUTPUT_FIELDS, material_input, material_output,
+                                  options_revision, reject_fields)
 from production_models import ProductionJob, ProductionRun
 from production_reports import _positive_id, _report_selection
 from production_sheet_sync import notify_sheet_sync
@@ -62,14 +64,25 @@ def editable_values(run):
         raise ValueError("請從清單選擇品項。")
     # Correcting the selected item uses its kind. Ordinary corrections retain the historical kind.
     job_id = int(raw_job)
-    kind = run.kind if job_id == run.job_id else db.session.scalar(
-        select(ProductionJob.kind).where(ProductionJob.id == job_id).with_for_update(read=True))
-    if not kind:
+    source = run if job_id == run.job_id else db.session.scalar(
+        select(ProductionJob).where(ProductionJob.id == job_id, ProductionJob.deleted_at.is_(None))
+        .with_for_update(read=True).execution_options(populate_existing=True))
+    if not source or bool(source.output_options) != run.is_material:
         raise ValueError("請從清單選擇品項。")
+    kind = source.kind
     if len(request.form.getlist("expected_kind")) > 1 or request.form.get("expected_kind", run.kind) != kind:
         raise ValueError("品項種類已變更，請確認種類及下工資料後再儲存。")
-    values = dict(job_id=job_id, kind=kind, planned_quantity=read_quantity("planned_quantity", "生產數量", positive=True),
-                  workers=read_workers(), started_at=submitted_time("started_at", "上工時間", run.started_at))
+    values = dict(job_id=job_id, kind=kind, started_at=submitted_time("started_at", "上工時間", run.started_at))
+    if run.is_material:
+        if request.form.getlist("expected_options") != [options_revision(job_id, source.output_options)]:
+            raise ValueError("產出選項已變更，請重新確認。(Tùy chọn đầu ra đã thay đổi. Hãy kiểm tra lại.)")
+        values.update(material_input(), output_options=source.output_options)
+        if not run.ended_at:
+            reject_fields(OUTPUT_FIELDS | {"workers"})
+    else:
+        reject_fields(INPUT_FIELDS | OUTPUT_FIELDS)
+        values.update(planned_quantity=read_quantity("planned_quantity", "生產數量", positive=True),
+                      workers=read_workers())
     start = values["started_at"]
     now = utcnow()
     if local_datetime(start).date() != local_datetime(run.started_at).date():
@@ -96,6 +109,8 @@ def editable_values(run):
     if ((start, end) != (run.started_at, run.ended_at)
             and local_datetime(start).date() != local_datetime(end).date()):
         raise ValueError("調整已下工紀錄的時間時，上工與下工須在同一天。")
+    if run.is_material:
+        return dict(values, ended_at=end, **material_output(source.output_options))
     actual = read_quantity("actual_quantity", "實際投入量")
     defects = read_quantity("defect_quantity", "不良數量")
     if defects > actual:
@@ -158,10 +173,15 @@ def register_maintenance(bp):
                 if not conflict or run.ended_at is not None:
                     raise
                 error = "此品項已有一筆進行中的報工。"
-        jobs = db.session.scalars(select(ProductionJob).order_by(ProductionJob.name, ProductionJob.id)).all()
+        candidates = select(ProductionJob).where(
+            (ProductionJob.id == run.job_id) |
+            (ProductionJob.deleted_at.is_(None) & (ProductionJob.id != run.job_id) &
+             (ProductionJob.output_options.is_not(None) if run.is_material else ProductionJob.output_options.is_(None))))
+        jobs = db.session.scalars(candidates.order_by(ProductionJob.name, ProductionJob.id)).all()
         selected = next((job for job in jobs if str(job.id) == request.form.get("job_id")), run.job)
         selected_kind = run.kind if selected.id == run.job_id else selected.kind
         return render_template("production/edit.html", run=run, jobs=jobs, revision=run_revision(run), error=error,
+                               options_revision=options_revision,
                                selected=selected, selected_kind=selected_kind,
                                local_datetime=local_datetime, history_url=report_url(run)), 422 if error else 200
 

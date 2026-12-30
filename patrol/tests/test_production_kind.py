@@ -38,6 +38,13 @@ def worker(application, monkeypatch):
 
 
 def create(client, kind="semi", name="水果丁"):
+    if kind == "semi":
+        # Unmapped semi items only exist in the pre-v27 data. Keep exercising their original loss workflow.
+        with client.session_transaction() as session:
+            job = ProductionJob(name=name, kind=kind, created_by_id=session["user_id"])
+        db.session.add(job)
+        db.session.commit()
+        return job
     assert client.post(QRS, data={"name": name, "kind": kind}).status_code == 303
     job = db.session.scalars(select(ProductionJob).filter_by(name=name)).one()
     assert job.kind == kind
@@ -46,6 +53,8 @@ def create(client, kind="semi", name="水果丁"):
 
 def reclassify(client, job, kind):
     fields = dict(name=job.name, original_name=job.name, kind=kind, original_kind=job.kind)
+    if kind == "semi":
+        fields.update(output_name="水果盒", output_unit="盒")
     assert client.post(f"{QRS}/{job.id}/edit", data=fields).status_code == 303
     db.session.refresh(job)
     assert job.kind == kind
@@ -57,7 +66,11 @@ def scan(job):
 
 def begin(client, job, previous=0):
     url = scan(job)
-    assert client.post(url, data=start_form(client, url, previous)).status_code == 303
+    fields = start_form(client, url, previous)
+    if job.output_options:
+        del fields["planned_quantity"], fields["workers"]
+        fields.update(input_kg="12.345", defect_kg="0")
+    assert client.post(url, data=fields).status_code == 303
     run = db.session.scalars(select(ProductionRun).filter_by(job_id=job.id, ended_at=None)).one()
     assert run.kind == job.kind and run.loss_rate is None
     return run
@@ -81,15 +94,17 @@ def test_create_and_reclassify_requires_creator_or_admin_and_current_kind(worker
     assert (job.kind, job.name) == ("finished", "水果丁")
     changed = application.extensions["production_sheet_changed"]
     assert not changed.is_set()
-    new = dict(fields, original_kind="finished", kind="semi", name="切丁")
+    new = dict(fields, original_kind="finished", kind="semi", name="切丁", output_name="水果盒", output_unit="盒")
     assert admin.post(url, data=new).status_code == 303
     db.session.refresh(job)
     assert (job.kind, job.name, job.token) == ("semi", "切丁", token)
     assert changed.is_set()
     logs = db.session.scalars(select(AuditLog).filter_by(action="production_job_updated").order_by(AuditLog.id)).all()
     assert len(logs) == 2 and logs[0].actor_id == job.created_by_id != logs[1].actor_id
-    assert json.loads(logs[1].detail) == {"before": {"name": "水果丁", "kind": "finished"},
-                                          "after": {"name": "切丁", "kind": "semi"}}
+    assert json.loads(logs[1].detail) == {
+        "before": {"name": "水果丁", "kind": "finished", "output_options": None},
+        "after": {"name": "切丁", "kind": "semi", "output_options": [{"name": "水果盒", "unit": "盒"}]},
+    }
 
 
 def test_invalid_kind_fields_and_legacy_name_only_forms(worker):

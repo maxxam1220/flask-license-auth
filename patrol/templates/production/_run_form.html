@@ -1,4 +1,5 @@
 {% from '_ui.html' import csrf %}
+{% import 'production/_materials.html' as material %}
 {% from 'production/_bilingual.html' import bi, kind_tag %}
 <section class="panel production-run-panel">
   <div class="production-run-summary">
@@ -16,14 +17,22 @@
       <h2>{{ bi('進行中 · 填寫下工資料', 'Đang thực hiện · Nhập thông tin kết thúc') }}</h2>
     {% endif %}
     <dl class="production-run-details">
-      <dt>{{ bi('品項', 'Mặt hàng') }}</dt><dd>{{ item.name }} {{ kind_tag(run) }}</dd>
+      <dt>{{ bi('品項', 'Mặt hàng') }}</dt><dd>{{ item.name|material_label }} {{ kind_tag(run) }}</dd>
       <dt>{{ bi('原上工時間', 'Giờ bắt đầu đã ghi nhận') }}</dt><dd><time>{{ run.started_at|localtime }}</time></dd>
-      <dt>{{ bi('生產數量', 'Số lượng sản xuất') }}</dt><dd>{{ run.planned_quantity|production_quantity }}</dd>
-      <dt>{{ bi('投入人數', 'Số người tham gia') }}</dt><dd>{{ run.workers }} {{ bi('人', 'người') }}</dd>
+      {% if run.is_material %}
+        {{ material.summary(run) }}
+      {% else %}
+        <dt>{{ bi('生產數量', 'Số lượng sản xuất') }}</dt><dd>{{ run.planned_quantity|production_quantity }}</dd>
+        <dt>{{ bi('投入人數', 'Số người tham gia') }}</dt><dd>{{ run.workers }} {{ bi('人', 'người') }}</dd>
+      {% endif %}
     </dl>
   {% else %}
     <h2>{{ bi('填寫上工資料', 'Nhập thông tin bắt đầu') }}</h2>
     {{ kind_tag(item) }}
+    {% if item.output_options %}
+      <p>{{ bi('下工時選擇一種產出', 'Chọn một sản phẩm đầu ra khi kết thúc') }}</p>
+      {{ material.products(item.output_options) }}
+    {% endif %}
   {% endif %}
   </div>
   <form method="post" action="{{ url_for('.job', token=item.token) }}" class="production-entry-form">
@@ -40,6 +49,9 @@
           <input id="actual-end-time" type="time" name="actual_end_time" step="60" min="{{ run.started_at|shorttime }}" aria-describedby="actual-end-date" value="{{ request.form.get('actual_end_time', '') }}" required>
         </div>
       {% endif %}
+      {% if run.is_material %}
+        {{ material.completion(run, run.output_options) }}
+      {% else %}
       <label for="actual-quantity">{{ bi('實際投入量', 'Số lượng đầu vào thực tế') }}</label>
       <input id="actual-quantity" type="number" inputmode="decimal" name="actual_quantity" min="0" step="0.001" max="999999999999.999" value="{{ request.form.get('actual_quantity', run.planned_quantity|production_quantity) }}" required>
       <label for="defect-quantity">{{ bi('不良數量', 'Số lượng lỗi') }}</label>
@@ -48,14 +60,19 @@
       {% if run.kind == 'semi' %}
         {% with selected_kind='semi' %}{% include 'production/_loss_rate.html' %}{% endwith %}
       {% endif %}
+      {% endif %}
       <button class="button button-primary" type="submit">{{ bi('下工', 'Kết thúc') }}</button>
     {% else %}
       <input type="hidden" name="action" value="start">
       <input type="hidden" name="start_revision" value="{{ start_revision }}">
+      {% if item.output_options %}
+        {{ material.weights() }}
+      {% else %}
       <label for="planned-quantity">{{ bi('生產數量', 'Số lượng sản xuất') }}</label>
       <input id="planned-quantity" type="number" inputmode="decimal" name="planned_quantity" min="0.001" step="0.001" max="999999999999.999" value="{{ request.form.get('planned_quantity', '') }}" required>
       <label for="workers">{{ bi('投入人數', 'Số người tham gia') }}</label>
       <input id="workers" type="number" inputmode="numeric" name="workers" min="1" max="2147483647" step="1" value="{{ request.form.get('workers', '') }}" required>
+      {% endif %}
       <button class="button button-primary" type="submit">{{ bi('上工', 'Bắt đầu') }}</button>
     {% endif %}
   </form>

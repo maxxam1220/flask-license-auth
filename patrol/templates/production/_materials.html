@@ -1,0 +1,49 @@
+{% from 'production/_bilingual.html' import bi %}
+{% macro weights(run=none) %}
+  <label for="input-kg">{{ bi('投入數量', 'Khối lượng đầu vào') }} · KG</label>
+  <input id="input-kg" name="input_kg" type="number" inputmode="decimal" min="0.001" step="0.001" max="999999999999.999" required value="{{ request.form.get('input_kg', run.planned_quantity|production_quantity if run else '') }}">
+  <label for="defect-kg">{{ bi('不良數量', 'Khối lượng lỗi') }} · KG</label>
+  <input id="defect-kg" name="defect_kg" type="number" inputmode="decimal" min="0" step="0.001" max="999999999999.999" required aria-describedby="kg-error" value="{{ request.form.get('defect_kg', run.defect_quantity|production_quantity if run else '0') }}">
+  <small id="kg-error" class="alert-error" role="alert" hidden>{{ bi('不良數量不可超過投入數量。', 'Khối lượng lỗi không được vượt quá khối lượng đầu vào.') }}</small>
+  <dl class="material-totals" aria-live="polite">
+    <dt>{{ bi('實際投入量', 'Khối lượng thực tế') }}</dt><dd><output id="net-kg" for="input-kg defect-kg">—</output> KG</dd>
+    <dt>{{ bi('原料良率', 'Tỷ lệ nguyên liệu đạt') }}</dt><dd><output id="yield-rate" for="input-kg defect-kg">—</output></dd>
+  </dl>
+{% endmacro %}
+
+{% macro summary(run) %}
+  <dt>{{ bi('投入數量', 'Khối lượng đầu vào') }}</dt><dd>{{ run.planned_quantity|production_quantity }} KG</dd>
+  <dt>{{ bi('不良數量', 'Khối lượng lỗi') }}</dt><dd>{{ run.defect_quantity|production_quantity }} KG</dd>
+  <dt>{{ bi('實際投入量', 'Khối lượng thực tế') }}</dt><dd>{{ run.net_kg|production_quantity }} KG</dd>
+  <dt>{{ bi('原料良率', 'Tỷ lệ nguyên liệu đạt') }}</dt><dd>{{ run.yield_ratio|production_percent }}</dd>
+{% endmacro %}
+
+{% macro products(options) %}
+  {% for product in options %}
+    <small class="product-description">{{ product.name|material_label }} / {{ product.unit|material_label }}</small>
+  {% endfor %}
+{% endmacro %}
+
+{% macro choice_data(options) -%}
+  {% set choices = [] %}
+  {% for product in options %}
+    {% set _ = choices.append([product.name|material_label, product.unit|material_label]) %}
+  {% endfor %}
+  {{- choices|tojson|forceescape -}}
+{%- endmacro %}
+
+{% macro completion(run, options, expected=none) %}
+  {% set valid = not expected or request.form.get('expected_options', expected) == expected %}
+  {% set index = request.form.get('output_index', run.output_index|string) if valid else '' %}
+  <label for="output-index">{{ bi('產出品名', 'Tên sản phẩm đầu ra') }}</label>
+  <select id="output-index" name="output_index" required>
+    <option value="" disabled{% if options|length == 1 %} hidden{% elif index not in range(options|length)|map('string')|list %} selected{% endif %}>請選擇產出(Chọn sản phẩm đầu ra)</option>
+    {% for product in options %}
+      <option value="{{ loop.index0 }}" data-unit="{{ product.unit|material_label }}"{% if loop.length == 1 or index == loop.index0|string %} selected{% endif %}>{{ product.name|material_label }} / {{ product.unit|material_label }}</option>
+    {% endfor %}
+  </select>
+  <label for="output-quantity">{{ bi('產出數量', 'Số lượng đầu ra') }} <strong id="product-unit" aria-live="polite"></strong></label>
+  <input id="output-quantity" name="output_quantity" type="number" min="0" max="999999999999" step="1" inputmode="numeric" required value="{{ request.form.get('output_quantity', run.output_quantity if run.output_quantity is not none else '') }}">
+  <label for="workers">{{ bi('投入人數', 'Số người tham gia') }}</label>
+  <input id="workers" name="workers" type="number" min="1" max="2147483647" step="1" inputmode="numeric" required value="{{ request.form.get('workers', run.workers or '') }}">
+{% endmacro %}

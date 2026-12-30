@@ -1,5 +1,6 @@
 {% extends 'production/base.html' %}
 {% from '_ui.html' import csrf %}
+{% import 'production/_materials.html' as material %}
 {% from 'production/_bilingual.html' import bi %}
 {% set title = '編輯報工(Chỉnh sửa báo công)' %}
 {% macro stamp(name, label, value) %}
@@ -25,16 +26,25 @@
     <label>{{ bi('品項', 'Mặt hàng') }}<select name="job_id" id="edit-job" required>
       {% for job in jobs %}
         {% set record = run if job.id == run.job_id else job %}
-        <option value="{{ job.id }}" data-kind="{{ record.kind }}" data-label="{{ record.kind_label }}({{ record.kind_vi }})"{% if job.id == selected.id %} selected{% endif %}>{{ job.name }}</option>
+        <option value="{{ job.id }}" data-kind="{{ record.kind }}" data-label="{{ record.kind_label }}({{ record.kind_vi }})"{% if run.is_material %} data-revision="{{ options_revision(job.id, record.output_options) }}" data-choices="{{ material.choice_data(record.output_options) }}"{% endif %}{% if job.id == selected.id %} selected{% endif %}>{{ job.name|material_label }}</option>
       {% endfor %}
     </select></label>
     {% set record = run if selected.id == run.job_id else selected %}
     <small class="production-kind production-kind-{{ record.kind }}" id="edit-kind" aria-live="polite">{{ bi(record.kind_label, record.kind_vi) }}</small>
+    {% if run.is_material %}
+      {% set expected = options_revision(selected.id, record.output_options) %}
+      <input type="hidden" name="expected_options" value="{{ expected }}">
+      {{ material.weights(run) }}
+    {% else %}
     {{ amount('planned_quantity', bi('生產數量', 'Số lượng sản xuất'), run.planned_quantity, '0.001') }}
     <label>{{ bi('投入人數', 'Số người tham gia') }}<input type="number" inputmode="numeric" name="workers" min="1" max="2147483647" step="1" required value="{{ request.form.get('workers', run.workers) }}"></label>
+    {% endif %}
     {{ stamp('started_at', bi('上工時間', 'Giờ bắt đầu'), run.started_at) }}
     {% if run.ended_at %}
       {{ stamp('ended_at', bi('下工時間', 'Giờ kết thúc'), run.ended_at) }}
+      {% if run.is_material %}
+        {{ material.completion(run, record.output_options, expected) }}
+      {% else %}
       {{ amount('actual_quantity', bi('實際投入量', 'Số lượng đầu vào thực tế'), run.actual_quantity, '0') }}
       {{ amount('defect_quantity', bi('不良數量', 'Số lượng lỗi'), run.defect_quantity, '0') }}
       <small id="defect-error" class="alert-error" role="alert" hidden>{{ t('不良數量不可超過實際投入量。') }}</small>
@@ -43,6 +53,7 @@
         {% if run.loss_rate is not none %}
           <p id="loss-warning" class="flash flash-warning" role="status"{% if selected_kind == 'semi' %} hidden{% endif %}>{{ bi('改成製成品後，儲存時會清除這筆報工的損耗率。', 'Nếu đổi sang thành phẩm, tỷ lệ hao hụt của bản ghi này sẽ bị xóa khi lưu.') }}</p>
         {% endif %}
+      {% endif %}
       {% endif %}
     {% endif %}
     <div class="production-form-actions">

@@ -1,0 +1,23 @@
+{% set names = request.form.getlist('output_name') %}
+{% set units = request.form.getlist('output_unit') %}
+{% set saved = job.output_options if job is defined and job.output_options else [] %}
+{% set count = [names|length if names else saved|length, 1]|max %}
+<fieldset id="product-choices" class="product-choices">
+  <legend>{{ bi('半成品產出設定', 'Thiết lập đầu ra của bán thành phẩm') }}</legend>
+  <small class="production-help">{{ bi('原料以 KG 投入。每筆下工只選一種產出。', 'Nguyên liệu tính bằng kg. Mỗi lần kết thúc chỉ chọn một sản phẩm đầu ra.') }}</small>
+  <div id="product-list">
+    {% for i in range([count, 12]|min) %}
+    <div class="product-row">
+      <label>{{ bi('產出品名', 'Tên sản phẩm đầu ra') }}
+        <input name="output_name" maxlength="160" value="{{ names[i] if names else (saved[i].name if saved else '') }}">
+      </label>
+      <label>{{ bi('單位', 'Đơn vị') }}
+        <input name="output_unit" maxlength="12" list="product-units" value="{{ units[i] if names else (saved[i].unit if saved else '') }}">
+      </label>
+      <button type="button" class="button button-secondary" data-remove>{{ bi('移除', 'Bỏ') }}</button>
+    </div>
+    {% endfor %}
+  </div>
+  <datalist id="product-units">{% for unit in ('包','瓶','盒') %}<option value="{{ unit }}">{{ unit|material_label }}</option>{% endfor %}</datalist>
+  <button class="button button-secondary" type="button" id="add-product">＋ {{ bi('新增產出選項', 'Thêm lựa chọn đầu ra') }}</button>
+</fieldset>

@@ -1,5 +1,6 @@
 """Manufacturing work orders and each employee's start/finish records."""
 import secrets
+from decimal import Decimal
 
 from models import db, utcnow
 
@@ -30,6 +31,10 @@ class ProductionJob(_ProductKind, db.Model):
     token = db.Column(db.String(64), nullable=False, unique=True, default=lambda: secrets.token_urlsafe(24))
     created_by_id = db.Column(db.Integer, db.ForeignKey("patrol_users.id"), nullable=False)
     created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+    deleted_at = db.Column(db.DateTime)
+    output_options = db.Column(db.JSON(none_as_null=True), db.CheckConstraint(
+        "output_options IS NULL OR (kind = 'semi' AND json_array_length(output_options) > 0)",
+        name="production_job_options"))
 
 
 class ProductionRun(_ProductKind, db.Model):
@@ -39,9 +44,13 @@ class ProductionRun(_ProductKind, db.Model):
     job_id = db.Column(db.Integer, db.ForeignKey("patrol_production_jobs.id"), nullable=False)
     user_id = db.Column(db.Integer, db.ForeignKey("patrol_users.id"), nullable=False)
     planned_quantity = db.Column(db.Numeric(15, 3), nullable=False)
-    workers = db.Column(db.Integer, nullable=False)
+    workers = db.Column(db.Integer)
     actual_quantity = db.Column(db.Numeric(15, 3))
     defect_quantity = db.Column(db.Numeric(15, 3))
+    # Freeze [{name, unit}, ...] at start. SQL NULL keeps pre-v27 runs on their original workflow.
+    output_options = db.Column(db.JSON(none_as_null=True))
+    output_index = db.Column(db.Integer)
+    output_quantity = db.Column(db.BigInteger)
     started_at = db.Column(db.DateTime, nullable=False, default=utcnow, index=True)
     ended_at = db.Column(db.DateTime)
     # Percentage points (2.50 means 2.5%). Blank and zero have different meanings.
@@ -56,14 +65,56 @@ class ProductionRun(_ProductKind, db.Model):
     job = db.relationship(ProductionJob)
     user = db.relationship("User")
     __table_args__ = (
-        db.CheckConstraint("planned_quantity > 0 AND workers > 0", name="production_positive_start"),
         db.CheckConstraint(
+            "planned_quantity > 0 AND ((output_options IS NOT NULL AND ended_at IS NULL AND workers IS NULL) OR "
+            "((output_options IS NULL OR ended_at IS NOT NULL) AND workers IS NOT NULL AND workers > 0))",
+            name="production_positive_start"),
+        db.CheckConstraint(
+            "(ended_at IS NULL OR ended_at >= started_at) AND ("
+            "(output_options IS NULL AND output_index IS NULL AND output_quantity IS NULL AND ("
             "(ended_at IS NULL AND actual_quantity IS NULL AND defect_quantity IS NULL) OR "
-            "(ended_at IS NOT NULL AND ended_at >= started_at AND actual_quantity IS NOT NULL "
-            "AND defect_quantity IS NOT NULL AND defect_quantity >= 0 AND actual_quantity >= defect_quantity)",
+            "(ended_at IS NOT NULL AND actual_quantity IS NOT NULL AND defect_quantity IS NOT NULL "
+            "AND defect_quantity >= 0 AND actual_quantity >= defect_quantity))) OR "
+            "(output_options IS NOT NULL AND kind = 'semi' AND json_array_length(output_options) > 0 "
+            "AND actual_quantity IS NULL AND loss_rate IS NULL "
+            "AND defect_quantity IS NOT NULL AND defect_quantity >= 0 AND defect_quantity <= planned_quantity AND ("
+            "(ended_at IS NULL AND output_index IS NULL AND output_quantity IS NULL) OR "
+            "(ended_at IS NOT NULL AND output_index IS NOT NULL AND output_index >= 0 "
+            "AND output_index < json_array_length(output_options) AND output_index = CAST(output_index AS INTEGER) "
+            "AND output_quantity IS NOT NULL AND output_quantity >= 0 AND output_quantity <= 999999999999 "
+            "AND output_quantity = CAST(output_quantity AS BIGINT)))))",
             name="production_valid_finish"),
         db.Index("ix_production_employee_job_run", "user_id", "job_id", "id"),
         db.Index("uq_production_open_employee_job", "user_id", "job_id", unique=True,
                  sqlite_where=db.and_(ended_at.is_(None), deleted_at.is_(None)),
                  postgresql_where=db.and_(ended_at.is_(None), deleted_at.is_(None))),
     )
+
+    @property
+    def is_material(self):
+        return self.output_options is not None
+
+    @property
+    def net_kg(self):
+        if not self.is_material or self.planned_quantity is None or self.defect_quantity is None:
+            return None
+        return Decimal(str(self.planned_quantity)) - Decimal(str(self.defect_quantity))
+
+    @property
+    def yield_ratio(self):
+        net = self.net_kg
+        return net / Decimal(str(self.planned_quantity)) if net is not None and self.planned_quantity else None
+
+    @property
+    def _selected_output(self):
+        if self.is_material and self.output_index is not None and 0 <= self.output_index < len(self.output_options):
+            return self.output_options[self.output_index]
+        return {}
+
+    @property
+    def output_name(self):
+        return self._selected_output.get("name")
+
+    @property
+    def output_unit(self):
+        return self._selected_output.get("unit")

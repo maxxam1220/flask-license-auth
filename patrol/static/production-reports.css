@@ -7,6 +7,12 @@
 .production-report-filter > label { min-width: 0; font-size: .9rem; }
 .production-report-filter :is(input, select) { min-width: 0; width: 100%; }
 .production-report-filter label .production-vi { display: block; margin-inline-start: 0; }
+.production-report-tabs { display: flex; margin: 0 0 1rem; gap: .4rem; border-bottom: 1px solid #d6e1d9; }
+.production-report-tabs a { padding: .65rem 1.1rem; border-bottom: 3px solid transparent; text-align: center; font-weight: 650; color: #52675d; }
+.production-report-tabs a:hover { background: #f3f7f4; }
+.production-report-tabs a[aria-current] { color: #17564c; border-color: #217365; background: #edf6f0; }
+.production-report-tabs .production-vi { font-size: .875rem; }
+.production-legacy-heading { margin: 1rem 0 .75rem; font-size: 1rem; }
 .production-report-actions { margin-bottom: 1rem; }
 .production-report-table .cell-hint { display: block; margin-top: .15rem; font-size: .82rem; }
 .production-report-table .production-report-kind { color: #17615b; font-weight: 650; }
@@ -22,11 +28,13 @@
 .production-record-actions a { color: #17615b; font-weight: 650; text-decoration: underline; text-underline-offset: .2em; }
 .production-record-actions .production-delete { color: #a02d29; }
 @media (min-width: 1161px) {
+  .production-analytics-filter { grid-template-columns: repeat(2, minmax(10rem, 1fr)) minmax(0, 2fr) auto; }
   .production-report-table { margin-inline: 0; }
   .production-report-table :is(th, td) { font-size: .84rem; padding-inline: .4rem; }
   .production-run-table .text-link { white-space: nowrap; }
   .production-run-table td:first-child { min-width: 10rem; }
   .production-run-table td:not(:first-child) { font-variant-numeric: tabular-nums; overflow-wrap: normal; }
+  .production-run-table td.production-output-name { min-width: 7rem; overflow-wrap: anywhere; }
   .production-history-table th { min-width: 5rem; }
   .production-history-table th:first-child { min-width: 7rem; }
   .production-history-table th:is(:nth-child(3), :nth-child(4), :nth-child(7)) { min-width: 6rem; }
@@ -46,6 +54,8 @@
   .production-report-filter label .production-vi { display: inline; margin-inline-start: .25em; }
   .table-scroll.production-report-table td { display: grid; grid-template-columns: 46% minmax(0, 1fr); align-items: center; gap: .5rem; padding: .35rem 0; border: 0; text-align: right; font-size: .9rem; }
   .table-scroll.production-report-table td::before { content: attr(data-label); text-align: left; white-space: pre-line; font-size: .875rem; line-height: 1.4; color: #496353; }
+  .table-scroll.production-report-table td.production-na { display: none; }
+  .production-analytics-filter label:has(select) { grid-column: 1 / -1; }
   .production-history-table .badge { justify-self: end; }
   .production-record-actions { justify-content: end; gap: .25rem .75rem; }
   .production-record-actions a { display: inline-flex; align-items: center; min-height: 44px; text-align: center; }
@@ -57,5 +67,7 @@
   .production-history-table + .pagination [aria-current] { grid-row: 1; grid-column: 1 / -1; }
 }
 @media (max-width: 620px) {
+  .production-report-tabs a { flex: 1; padding: .5rem .2rem; }
+  .production-report-tabs .production-vi { display: block; margin-inline-start: 0; }
   .production-report-filter label:has(select) { grid-column: 1 / -1; }
 }
