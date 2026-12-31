@@ -18,11 +18,11 @@ from models import (AuditLog, Inspection, InspectionIssue, InspectionPhoto, Issu
                     ENGINEERING_TITLE_RULE, EXECUTION_SLOT_RULE, EXECUTOR_VISIT_RULE, POINT_INSPECTION_TEAM_RULE, POINT_PENDING_FREQUENCY_RULE, RevokedSession, SchemaVersion, User, db, protect_execution_link, protect_legacy_exemptions)
 from safety_leave import SafetyLeaveExclusion
 from production_models import ProductionJob, ProductionRun
-from pest_models import PestPhoto, PestRecord
+from pest_models import PestPhoto, PestRecord, PestStation
 from scale_models import Scale, ScaleEvent, seed_scales
 
 
-LATEST_VERSION = 27
+LATEST_VERSION = 28
 MIGRATION_LOCK_ID = 714032610302
 BASE_TABLES = frozenset({
     "patrol_users", "patrol_points", "patrol_point_schedules",
@@ -169,6 +169,8 @@ def _upgrade_locked(connection) -> int:
             ScaleEvent.__table__.create(connection, checkfirst=True)
         if current < 27:
             _upgrade_v26_to_v27(connection)
+        if current < 28:
+            PestStation.__table__.create(connection, checkfirst=True)
 
     version_table.create(connection, checkfirst=True)
     _validate_current(connection)
@@ -652,7 +654,8 @@ def _validate_current(connection):
                                    "patrol_inspection_issues", "patrol_issue_events", PatrolExecution.__tablename__, revoked,
                                    LoginEvent.__tablename__, OfflineSubmission.__tablename__, IssueEventPhoto.__tablename__,
                                    SafetyLeaveExclusion.__tablename__, ProductionJob.__tablename__, ProductionRun.__tablename__,
-                                   PestRecord.__tablename__, PestPhoto.__tablename__, Scale.__tablename__, ScaleEvent.__tablename__}
+                                   PestRecord.__tablename__, PestPhoto.__tablename__, PestStation.__tablename__,
+                                   Scale.__tablename__, ScaleEvent.__tablename__}
     if not expected_tables <= set(inspector.get_table_names()):
         raise SchemaMigrationError("Required patrol tables are missing after migration.")
     runs = ProductionRun.__tablename__
@@ -661,9 +664,9 @@ def _validate_current(connection):
         if (not set(model.__table__.columns.keys()) <= _column_names(connection, table)
                 or not {(key,) for key in keys} <= set(_unique_keys(connection, table))):
             raise SchemaMigrationError(f"Missing scale fields or uniqueness constraint on {table}.")
-    for model, key in ((PestRecord, "submission_id"), (PestPhoto, "drive_id")):
+    for model, key in ((PestRecord, ("submission_id",)), (PestPhoto, ("drive_id",)), (PestStation, ("kind", "code"))):
         table = model.__tablename__
-        if not set(model.__table__.columns.keys()) <= _column_names(connection, table) or (key,) not in _unique_keys(connection, table):
+        if not set(model.__table__.columns.keys()) <= _column_names(connection, table) or key not in _unique_keys(connection, table):
             raise SchemaMigrationError(f"Missing pest check fields or uniqueness constraint on {table}.")
     if not {"deleted_at", "finished_recorded_at"} <= _column_names(connection, runs):
         raise SchemaMigrationError("Manufacturing completion and deletion timestamps are missing.")

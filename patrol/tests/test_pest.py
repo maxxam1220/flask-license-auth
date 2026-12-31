@@ -164,8 +164,9 @@ def test_quota_while_photos_wait_for_sync_and_text_only(application, auditors, m
 def test_print_labels_scope_and_filters(application, auditors):
     client = application.test_client()
     login(client)
-    assert client.get("/pest/labels?kind=bait&floor=4F").status_code == 403
-    assert client.get("/pest/qr/box/1F-01.png").status_code == 403
+    empty = client.get("/pest/labels?kind=bait&floor=4F")
+    assert empty.status_code == 200 and "data-print" not in empty.text
+    assert client.get("/pest/qr/box/1F-01.png").mimetype == "image/png"
     assert application.config["PEST_SHEET_URL"] in client.get("/pest").text
     admin = application.test_client()
     login(admin, "manager")

@@ -19,7 +19,8 @@
     {% endif %}
     <a class="button button-secondary" href="{{ url_for('pest.history') }}">{{ icon('list') }}檢查紀錄</a>
     {% if sheet_url %}<a class="button button-secondary" href="{{ sheet_url }}" target="_blank" rel="noopener noreferrer">{{ icon('grid') }}雲端資料</a>{% endif %}
-    {% if is_patrol_admin %}<a class="button button-secondary" href="{{ url_for('pest.labels') }}">{{ icon('print') }}列印 QR 標籤</a>{% endif %}
+    <a class="button button-secondary" href="{{ url_for('pest.labels') }}">{{ icon('print') }}列印 QR 標籤</a>
+    <a class="button button-secondary" href="{{ url_for('pest.new_point') }}">{{ icon('plus') }}新增 QR Code</a>
   </nav>
   <section class="pest-panel pest-week" aria-labelledby="pest-progress">
     <header>

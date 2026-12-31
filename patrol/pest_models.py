@@ -2,6 +2,21 @@
 from models import db, utcnow
 
 
+class PestStation(db.Model):
+    """Site additions to the original, fixed equipment register."""
+    __tablename__ = "patrol_pest_stations"
+    id = db.Column(db.Integer, primary_key=True)
+    kind = db.Column(db.String(8), nullable=False)
+    code = db.Column(db.String(24), nullable=False)
+    location = db.Column(db.String(20), nullable=False)
+    created_by = db.Column(db.Integer, db.ForeignKey("patrol_users.id"), nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+    __table_args__ = (
+        db.UniqueConstraint("kind", "code", name="uq_pest_station_kind_code"),
+        db.CheckConstraint("kind IN ('box', 'lamp', 'bait')", name="pest_station_type"),
+    )
+
+
 class PestRecord(db.Model):
     __tablename__ = "patrol_pest_records"
     id = db.Column(db.Integer, primary_key=True)

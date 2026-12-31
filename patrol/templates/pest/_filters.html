@@ -1,4 +1,4 @@
-{% macro device_filters(action, kinds, floors, selected_kind, selected_floor) %}
+{% macro device_filters(action, kinds, floors, selected_kind, selected_floor, selected_code=none) %}
   <form class="pest-filters" action="{{ action }}" method="get">
     <label>設備類別
       <select name="kind">
@@ -16,7 +16,12 @@
         {% endfor %}
       </select>
     </label>
+    {% if selected_code is not none %}
+      <label>設備編號
+        <input type="text" name="code" placeholder="全部編號" value="{{ selected_code }}" maxlength="11" autocapitalize="characters" spellcheck="false">
+      </label>
+    {% endif %}
     <button class="button button-secondary" type="submit">篩選</button>
-    {% if selected_kind or selected_floor %}<a class="button button-text" href="{{ action }}">清除篩選</a>{% endif %}
+    {% if selected_kind or selected_floor or selected_code %}<a class="button button-text" href="{{ action }}">清除篩選</a>{% endif %}
   </form>
 {% endmacro %}

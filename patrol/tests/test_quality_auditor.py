@@ -115,7 +115,7 @@ def test_role_reassignment_blocks_previously_owned_patrol_data_and_invalidates_s
     assert staff.get("/dashboard").status_code == 200 and staff.get(CHECK).status_code == 403
 
 
-def test_admin_and_auditor_review_records_and_photos_but_only_admin_can_print_labels(application, seeded):
+def test_admin_and_auditor_review_records_photos_and_print_labels(application, seeded):
     admin, staff = application.test_client(), application.test_client()
     login(admin, "manager")
     approve_browser(admin, seeded["manager"])
@@ -129,17 +129,16 @@ def test_admin_and_auditor_review_records_and_photos_but_only_admin_can_print_la
         assert client.post(CHECK, data=scanned_form(client, CHECK, note=note, photos=jpeg())).status_code == 303
     records = db.session.scalars(db.select(PestRecord)).all()
     assert len(records) == 2
-    assert admin.get("/pest/labels?kind=box&floor=4MF").status_code == 200
-    assert admin.get("/pest/qr/box/1F-01.png").mimetype == "image/png"
-    assert staff.get("/pest/labels?kind=box&floor=4MF").status_code == 403
-    assert staff.get("/pest/qr/box/1F-01.png").status_code == 403
     for viewer in (admin, staff):
+        labels = viewer.get("/pest/labels?kind=box&floor=4MF")
+        assert labels.status_code == 200 and 'data-print' in labels.text
+        assert viewer.get("/pest/qr/box/1F-01.png").mimetype == "image/png"
         for row in records:
             assert row.note in viewer.get(f"/pest/history?record={row.id}").text
             assert viewer.get(f"/pest/photos/{row.photos[0].id}").data.startswith(b"\xff\xd8\xff")
     paths = assert_pest_navigation(staff.get("/pest"))
     assert {'/pest', '/pest/pending', '/pest/history', '/devices', '/change-password', '/logout'} <= paths
-    assert '/pest/labels' not in paths and '/pest/labels' in Links(admin.get("/pest").text).targets
+    assert {'/pest/labels', '/pest/points/new'} <= paths & Links(admin.get("/pest").text).targets
     scan(staff, CHECK)
     for path in ("/devices", "/change-password", "/pest", "/pest/pending", "/pest/history", CHECK):
         page = staff.get(path)
@@ -165,8 +164,9 @@ def test_other_roles_lose_all_pest_endpoints_and_navigation(application, seeded,
     landing = staff.get("/", follow_redirects=True)
     assert landing.status_code == 200
     assert not any(path == "/pest" or path.startswith("/pest/") for path in Links(landing.text).targets)
-    for path in ("/pest", "/pest/pending", CHECK, "/pest/history", "/pest/photos/1", "/pest/labels", "/pest/qr/box/1F-01.png"):
+    for path in ("/pest", "/pest/pending", CHECK, "/pest/history", "/pest/photos/1", "/pest/labels", "/pest/qr/box/1F-01.png", "/pest/points/new"):
         assert staff.get(path).status_code == 403, (role, path)
+    assert staff.post("/pest/points/new", data={"kind":"box", "code":"5F-01", "location":"5F"}).status_code == 403
     assert staff.post(CHECK, data=form()).status_code == 403
     assert staff.post("/pest/scan", data={"label": CHECK}).status_code == 403
     assert db.session.scalar(db.select(db.func.count(PestRecord.id))) == 0

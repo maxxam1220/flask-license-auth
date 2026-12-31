@@ -154,6 +154,8 @@ test('versioned checklist script reads the current cached asset offline without 
   const before = w.requests.length;
   assert.equal(await (await w.fetchPage('/static/qr-frame.js', { mode: 'cors' })).text(), 'asset');
   assert.equal(await (await w.fetchPage('/static/patrol-scanner.js?v=guard-1', { mode: 'cors' })).text(), 'asset');
+  assert.equal(await (await w.fetchPage('/static/patrol-scanner.js?v=scan-2', { mode: 'cors' })).text(), 'asset');
+  assert.equal(await w.fetchPage('/static/patrol-scanner.js?v=scan-2&extra=1', { mode: 'cors' }), null);
   assert.equal(await w.fetchPage('/static/patrol-scanner.js?v=guard-1&extra=1', { mode: 'cors' }), null);
   assert.equal(await (await w.fetchPage('/static/offline.js?v=checklist-1', { mode: 'cors' })).text(), 'asset');
   assert.equal(await (await w.fetchPage('/static/offline.js?v=checklist-2', { mode: 'cors' })).text(), 'asset');

@@ -18,6 +18,7 @@ from zoneinfo import ZoneInfo
 
 import click
 from flask import Flask, abort, before_render_template, flash as flask_flash, g, make_response, redirect, render_template, request, send_file, session, url_for
+from flask.sessions import SecureCookieSessionInterface
 import qrcode
 import qrcode.image.svg
 from itsdangerous import BadData, URLSafeSerializer, URLSafeTimedSerializer
@@ -78,7 +79,17 @@ ADMIN_VERIFICATION_AGE = timedelta(hours=12)
 ADMIN_ACCOUNT_WRITES = frozenset({"create_user", "update_user", "reset_password",
                                   "approve_device", "reject_device", "revoke_device"})
 SMALL_FORMS = ADMIN_ACCOUNT_WRITES | {"login", "production_login", "change_password",
-                                     "production_change_password", "scales.scan", "scales.action", "pest.scan"}
+                                     "production_change_password", "scales.scan", "scales.action", "pest.scan",
+                                     "pest.new_point"}
+
+
+class PatrolSessionInterface(SecureCookieSessionInterface):
+    def save_session(self, app, session, response):
+        # A slow decoder or stylesheet response must not overwrite a newer
+        # signed session containing a successful scan or a changed login.
+        if request.endpoint == "static" and request.method in ("GET", "HEAD"):
+            return
+        super().save_session(app, session, response)
 
 
 def flash(message, category="message"):
@@ -260,6 +271,7 @@ def create_app(config=None):
     instance = Path(__file__).resolve().parent / "instance"
     instance.mkdir(exist_ok=True)
     app = Flask(__name__, instance_path=str(instance))
+    app.session_interface = PatrolSessionInterface()
     production = os.environ.get("APP_ENV", "development") == "production"
     provided = config or {}
     secret = provided.get("SECRET_KEY") or os.environ.get("SECRET_KEY")

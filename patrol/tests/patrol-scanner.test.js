@@ -163,7 +163,7 @@ function simulate(options = {}) {
         return options.acquire ? options.acquire(stream) : Promise.resolve(stream);
       }
     } },
-    setTimeout(fn) { timers.set(++timerId, fn); return timerId; },
+    setTimeout(fn, delay) { timers.set(++timerId, { fn, delay }); return timerId; },
     clearTimeout(id) { timers.delete(id); }
   });
   if (options.detect) {
@@ -180,7 +180,7 @@ function simulate(options = {}) {
   function click(button) { button.dispatchEvent(new Event('click')); }
   async function step() {
     assert.equal(timers.size, 1, 'only one frame should be queued');
-    const [[key, callback]] = timers;
+    const [[key, { fn: callback }]] = timers;
     timers.delete(key);
     callback();
     await nextTurn();
@@ -350,6 +350,22 @@ test('an auditor can scan a pest label after a patrol label is ignored', async (
   await scan.step();
   assert.deepEqual(scan.destinations, []);
   assert.deepEqual(scan.pestPosts.map(post => post.label), [path]);
+});
+
+test('new pest prefixes are bounded and still require the exact site and label path', async () => {
+  const prefix = '/pest/check/box/';
+  let value = 'https://other.example' + prefix + 'B2F-01';
+  const s = simulate({ pestAccess: true, pestOnly: true, detect: () => [qr(value)] });
+  s.click(s.start);
+  await nextTurn();
+  for (const bad of ['-01', '123456789-01', 'Ab-01', '1F_2-01', '5F-1', '5F-001', 'B2F-01?', 'B2F-01#']) {
+    value = prefix + bad;
+    await s.step();
+    assert.deepEqual(s.pestPosts, []);
+  }
+  value = origin + prefix + 'ABCDEF09-99';
+  await s.step();
+  assert.deepEqual(s.pestPosts.map(post => post.label), [prefix + 'ABCDEF09-99']);
 });
 
 for (const problem of ['missing form', 'wrong method', 'wrong action', 'missing label', 'submit error']) {
@@ -846,7 +862,7 @@ for (const cause of ['visibilitychange', 'pagehide', 'close']) {
     const s = simulate({ detect: () => reading.promise });
     s.click(s.start);
     await nextTurn();
-    assert.equal(s.timers.size, 0, 'do not decode concurrent frames');
+    assert.deepEqual([...s.timers.values()].map(task => task.delay), [1200], 'only the native watchdog may run');
     if (cause === 'visibilitychange') {
       s.document.hidden = true;
       s.document.dispatchEvent(new Event(cause));
@@ -893,6 +909,125 @@ test('runtime native failure falls back locally and bounds pixel processing', as
   assert.deepEqual(s.frames, [[960, 720]]);
   assert.equal(s.requests.length, 1);
   assert.deepEqual(s.destinations, ['/c/fallback']);
+});
+
+function auditorFrame() {
+  // _qr_bytes('https://patrol.example.test/pest/check/box/1F-01'), one bit per
+  // module with padded rows, including the original four-module quiet zone.
+  const bits = Buffer.from(
+    '//////+A//////+A//////+A//////+A8BVdnAeA99H6HfeA9FXgDReA9Fz+hReA9FVJbReA99rbbfeA8BVVVAeA' +
+    '//4+d/+A9gLI00eA9S/sjx+A/sFBAweA/XzL8MeA/cIQTP+A9z3yg9+A8IRz/b+A8m2My5eA/Vge2D+A/f6mWVeA' +
+    '+w1GgIeA8/WQ+weA+hSPVr+A9/zVZn+A9ZejhQeA9m5R51+A8AQucCeA//ZFx1+A8BDsBV+A99FnZw+A9FNpIHeA' +
+    '9FX7EseA9FlzAkeA99on7geA8BC75H+A//////+A//////+A//////+A//////+A', 'base64');
+  const width = 41 * 4;
+  const pixels = new Uint8ClampedArray(width * width * 4).fill(255);
+  for (let y = 0; y < width; y++) for (let x = 0; x < width; x++) {
+    const byte = bits[(y >> 2) * 6 + (x >> 5)];
+    if (byte & (128 >> ((x >> 2) % 8))) continue;
+    const offset = (y * width + x) * 4;
+    pixels.fill(0, offset, offset + 3);
+  }
+  return { width, height: width, pixels, pestAccess: true, pestOnly: true, pestPage: true };
+}
+
+test('real pest label scans locally if native detection advertises QR but always returns empty', async () => {
+  const s = simulate({ ...auditorFrame(), detect: () => [] });
+  s.click(s.start);
+  await nextTurn();
+  assert.equal(s.requests.length, 0);
+  await s.step();
+  assert.equal(s.frames.length, 0);
+  await s.step();
+  assert.equal(s.requests.length, 1);
+  assert.deepEqual(s.pestPosts, [{ label: '/pest/check/box/1F-01', csrf_token: 'test-token' }]);
+  assert.equal(s.track.stopped, true);
+  assert.equal(s.timers.size, 0);
+});
+
+for (const hung of ['formats', 'detect']) {
+  test('hung native ' + hung + ' falls back and ignores late results', async () => {
+    const late = delayed();
+    const s = simulate({ ...auditorFrame(), formats: hung === 'formats' ? late.promise : ['qr_code'],
+      detect: () => late.promise });
+    s.click(s.start);
+    await nextTurn();
+    assert.deepEqual([...s.timers.values()].map(task => task.delay), [1200]);
+    await s.step();
+    late.resolve(hung === 'formats' ? ['qr_code'] : [qr('/pest/check/box/1F-02')]);
+    await nextTurn();
+    assert.deepEqual(s.pestPosts.map(post => post.label), ['/pest/check/box/1F-01']);
+    assert.equal(s.timers.size, 0);
+  });
+}
+
+test('backup decoder cannot override a native multi-code, cross-origin or wrong-workspace frame', async () => {
+  let codes = [];
+  const first = '/pest/check/box/1F-01';
+  const s = simulate({ ...auditorFrame(), detect: () => codes });
+  s.click(s.start);
+  await nextTurn();
+  await s.step();
+  for (codes of [[qr(first), qr(first)], [qr('https://other.example' + first)], [qr('/c/q')]]) {
+    await s.step();
+    assert.equal(s.frames.length, 0);
+    assert.equal(s.pestPosts.length, 0);
+  }
+  codes = [qr(origin + '/pest/check/box/B2F-01')];
+  await s.step();
+  assert.deepEqual(s.pestPosts.map(post => post.label), ['/pest/check/box/B2F-01']);
+});
+
+test('backup decoder checks only one in three misses, gives focus advice and preserves a draft', async () => {
+  let result;
+  const s = simulate({ ...auditorFrame(), detect: () => [], forms: [post(field('note', '草稿'))],
+    loadScript(script, context) { context.jsQR = () => result; script.onload(); } });
+  s.click(s.start);
+  await nextTurn();
+  for (let i = 1; i < 15; i++) await s.step();
+  assert.equal(s.frames.length, 5);
+  assert.match(s.status.textContent, /重新對焦/);
+  result = { data: '/pest/check/bait/5F-01' };
+  for (let i = 0; i < 3; i++) await s.step();
+  assert.equal(s.draft.hidden, false);
+  assert.equal(s.pestPosts.length, 0);
+  s.click(s.discard);
+  assert.deepEqual(s.pestPosts.map(post => post.label), [result.data]);
+});
+
+test('a slow backup script does not block native detection or post after scanner closure', async () => {
+  let finishLoad;
+  let codes = [];
+  const s = simulate({ ...auditorFrame(), detect: () => codes, loadScript(script, context) {
+    finishLoad = () => { context.jsQR = () => ({ data: '/pest/check/box/1F-01' }); script.onload(); };
+  } });
+  s.click(s.start);
+  await nextTurn();
+  await s.step();
+  await s.step();
+  codes = [qr('/pest/check/box/1F-02')];
+  await s.step();
+  finishLoad();
+  await nextTurn();
+  assert.equal(s.frames.length, 0);
+  assert.deepEqual(s.pestPosts.map(post => post.label), ['/pest/check/box/1F-02']);
+});
+
+test('backup loading failure does not stop native detection or retry on every frame', async () => {
+  let loads = 0;
+  const s = simulate({ pestOnly: true, pestAccess: true, detect: () => [], loadScript(script, context) {
+    if (++loads === 1) return script.onerror();
+    context.jsQR = () => ({ data: '/pest/check/bait/1F-09' });
+    script.onload();
+  } });
+  s.click(s.start);
+  await nextTurn();
+  for (let i = 1; i < 31; i++) await s.step();
+  assert.equal(loads, 1);
+  assert.equal(s.track.stopped, false);
+  await s.step();
+  await s.step();
+  assert.equal(loads, 2);
+  assert.deepEqual(s.pestPosts.map(post => post.label), ['/pest/check/bait/1F-09']);
 });
 
 test('failed local decoder can be retried and loading after close cannot navigate', async () => {

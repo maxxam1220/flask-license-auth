@@ -14,13 +14,19 @@
   <main>
     <header class="pest-print-tools">
       <a class="back-link" href="{{ url_for('pest.home') }}">{{ icon('back') }}病媒巡檢</a>
+      <a class="button button-secondary" href="{{ url_for('pest.new_point') }}">{{ icon('plus') }}新增 QR Code</a>
       <h1>設備 QR 標籤</h1>
-      {{ device_filters(url_for('pest.labels'), kinds, floors, selected_kind, selected_floor) }}
+      {{ device_filters(url_for('pest.labels'), kinds, floors, selected_kind, selected_floor, selected_code) }}
       {% if points %}
         <button class="button button-primary" data-print type="button">{{ icon('print') }}列印 {{ points|length }} 張標籤</button>
+        {% if points|length == 1 %}
+          {% set point = points[0] %}
+          <a class="button button-secondary" download="{{ point.label }}_{{ point.code }}.png" href="{{ url_for('pest.qr', kind=point.kind, code=point.code) }}">下載 QR 圖片</a>
+          <p class="pest-print-selection">{{ point.label }} {{ point.code }} · {{ point.location }}</p>
+        {% endif %}
         <p class="pest-help">請選 A4 直式、實際大小，並關閉頁首與頁尾。</p>
       {% else %}
-        <p class="pest-help">此類別與樓層沒有設備。</p>
+        <p class="pest-help">查無符合的設備，請確認類別、樓層和編號。</p>
       {% endif %}
     </header>
     {% for group in points|batch(18) %}

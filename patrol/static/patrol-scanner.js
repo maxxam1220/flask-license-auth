@@ -34,6 +34,7 @@
   let dismissedGeneration;
   let stream;
   let timer;
+  let cancelNative;
   let onTrackEnd;
   let fallbackOpen = false;
   let backdrop;
@@ -113,7 +114,7 @@
     if (scalesPage) return null;
     const patrol = !pestOnly && /^(?:https?:\/\/[A-Za-z0-9.:\[\]-]+)?\/c\/[A-Za-z0-9_-]{1,100}$/.test(value);
     const pest = topEntry && pestAccess &&
-      /^(?:https?:\/\/[A-Za-z0-9.:\[\]-]+)?\/pest\/check\/(box|lamp|bait)\/(B1F|[1-4]F|4MF)-\d{2}$/.test(value);
+      /^(?:https?:\/\/[A-Za-z0-9.:\[\]-]+)?\/pest\/check\/(box|lamp|bait)\/[A-Z0-9]{1,8}-\d{2}$/.test(value);
     if (!patrol && !pest) return null;
     try {
       const url = new URL(value, location.origin);
@@ -144,10 +145,27 @@
     return window.createQRFrameReader(video, await loadJsQR());
   }
 
+  // A stalled native API must not pin a live preview indefinitely. Ignore its
+  // late result and stop using the detector for the rest of this camera run.
+  async function boundedNative(read) {
+    let cancel;
+    const deadline = new Promise((_, reject) => {
+      cancel = () => reject(new Error('native QR unavailable'));
+    });
+    cancelNative = cancel;
+    const timeout = setTimeout(cancel, 1200);
+    try {
+      return await Promise.race([read(), deadline]);
+    } finally {
+      clearTimeout(timeout);
+      if (cancelNative === cancel) cancelNative = null;
+    }
+  }
+
   async function nativeDetector() {
     try {
       const detector = window.BarcodeDetector;
-      if (detector && (await detector.getSupportedFormats()).includes('qr_code')) {
+      if (detector && (await boundedNative(() => detector.getSupportedFormats())).includes('qr_code')) {
         return new detector({ formats: ['qr_code'] });
       }
     } catch { /* Some browsers expose the API without a working QR detector. */ }
@@ -248,6 +266,7 @@
   function stopCamera() {
     ++generation;
     clearTimeout(timer);
+    cancelNative?.();
     if (stream) {
       for (const track of stream.getTracks()) {
         track.removeEventListener('ended', onTrackEnd);
@@ -334,6 +353,8 @@
     let detector = await nativeDetector();
     if (!active(run)) return;
     let fallback;
+    let backupRequested = false;
+    let emptyFrames = 0;
     message(shared ? '請讓畫面中只出現一張 QR 標籤。' : scalesPage ? '請對準一張磅秤 QR 標籤，核對編號後再借用或歸還。' : pestPage ? '請對準病媒設備 QR Code，掃描後填寫檢查表。' : '請對準一張巡檢點 QR Code，掃到後會開啟打卡確認頁。', 'Point the camera at one QR code.');
     async function scan() {
       if (!active(run)) return;
@@ -342,17 +363,33 @@
           let values;
           if (detector) {
             try {
-              const codes = await detector.detect(video);
+              const codes = await boundedNative(() => detector.detect(video));
               values = codes.map(code => code.format === 'qr_code' ? code.rawValue : null);
             } catch {
               detector = null;
             }
             if (!active(run)) return;
           }
-          if (!values) {
+          if (!detector) {
             fallback ||= await canvasReader();
             if (!active(run)) return;
             values = fallback();
+          } else if (!values.length) {
+            // Some cameras report QR support but keep returning []. Warm up
+            // jsQR without blocking native reads, then sample one in three
+            // misses. Never override a native multi-code or rejected result.
+            if (!backupRequested && emptyFrames % 30 === 1) {
+              backupRequested = true;
+              canvasReader().then(reader => { fallback = reader; }, () => { backupRequested = false; });
+            }
+            if (fallback && emptyFrames % 3 === 2) {
+              try { values = fallback(); }
+              catch { fallback = null; backupRequested = false; } // Keep the working native detector.
+            }
+          }
+          emptyFrames = values.length ? 0 : emptyFrames + 1;
+          if (emptyFrames === 15) {
+            message('請讓一張 QR 標籤完整入鏡，避開反光，稍微移動手機重新對焦。', 'Keep one whole QR code in view. Avoid glare and move the phone slightly to refocus.');
           }
           // Count labels before validation, even if the codes are identical
           // or only one belongs to this workspace.

@@ -16,7 +16,7 @@
 {% set show_offline = not is_quality_auditor and not scales_page %}
 {% set scan_label = '掃描磅秤' if scales_page else '掃描現場標籤' if is_patrol_admin else '掃描病媒設備' if is_quality_auditor else '掃描巡檢點' %}
 {% set auditor_navigation = [
-  ('pest.home', '病媒巡檢', 'circle-check', request.endpoint in ['pest.home', 'pest.check', 'pest.pending']),
+  ('pest.home', '病媒巡檢', 'circle-check', request.endpoint in ['pest.home', 'pest.check', 'pest.pending', 'pest.new_point']),
   ('pest.history', '病媒檢查紀錄', 'list', request.endpoint == 'pest.history'),
   ('devices', '我的綁定', 'phone', request.endpoint == 'devices')
 ] %}
@@ -113,7 +113,7 @@
 {% endif %}
 {{ scanner_dialog(current_user.role == 'executor', pest_only=is_quality_auditor or request.blueprint == 'pest', scales_only=scales_page) }}
 <script defer src="{{ url_for('static', filename='qr-frame.js') }}"></script>
-<script defer src="{{ url_for('static', filename='patrol-scanner.js', v='guard-1') }}"></script>
+<script defer src="{{ url_for('static', filename='patrol-scanner.js', v='scan-2') }}"></script>
 {% endif %}
 <dialog id="confirm-dialog" class="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-message">
   <span class="confirm-dialog-icon">{{ icon('shield') }}</span>

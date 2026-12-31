@@ -17,16 +17,15 @@ from account_roles import account_role_choice
 from images import PhotoValidationError, process_uploads
 from missed import period_bounds
 from models import TAIPEI, db
-from pest_catalog import KINDS, POINTS, QUESTIONS_BY_KIND
-from pest_models import PestPhoto, PestRecord
+from pest_catalog import KINDS, POINTS, QUESTIONS_BY_KIND, PestPoint
+from pest_models import PestPhoto, PestRecord, PestStation
 from pest_sync import load_photo, notify_pest_sync
 
 
 bp = Blueprint("pest", __name__, url_prefix="/pest")
 STAGING_LIMIT = 32 * 1024 * 1024
-FLOORS = tuple(dict.fromkeys(point.location for point in POINTS.values()))
-TOTALS_BY_KIND = Counter(point.kind for point in POINTS.values())
-LABEL_PATH = re.compile(r"/pest/check/(box|lamp|bait)/([A-Z0-9]+-[0-9]{2})")
+STATION_CODE = r"[A-Z0-9]{1,8}-[0-9]{2}"
+LABEL_PATH = re.compile(rf"/pest/check/(box|lamp|bait)/({STATION_CODE})")
 SCAN_LIFETIME = timedelta(minutes=15)
 SCAN_REQUIRED = "請使用上方 SCAN 掃描現場設備的 QR 標籤，再填寫檢查表。"
 
@@ -49,8 +48,16 @@ def pest_context():
     return {"kinds": KINDS, "sheet_url": current_app.config.get("PEST_SHEET_URL", "") if allowed else ""}
 
 
-def _point(kind, code):
+def _find_point(kind, code):
     point = POINTS.get((kind, code))
+    if point or kind not in KINDS or not re.fullmatch(STATION_CODE, code):
+        return point
+    row = db.session.scalar(select(PestStation).filter_by(kind=kind, code=code))
+    return PestPoint(row.kind, row.code, row.location) if row else None
+
+
+def _point(kind, code):
+    point = _find_point(kind, code)
     if point is None:
         abort(404, description="找不到這個病媒點位。")
     return point
@@ -63,27 +70,47 @@ def _kind_filter():
     return kind
 
 
-def _point_list():
+def _catalog():
+    # Keep original labels fixed. Each request also sees additions from other workers.
+    catalog = POINTS.copy()
+    rows = db.session.execute(select(PestStation.kind, PestStation.code, PestStation.location)
+                              .order_by(PestStation.id))
+    for row in rows:
+        catalog.setdefault((row.kind, row.code), PestPoint(*row))
+    return catalog
+
+
+def _floors(catalog):
+    return tuple(dict.fromkeys(p.location for p in catalog.values()))
+
+
+def _point_list(catalog):
     kind, floor = _kind_filter(), request.args.get("floor", "")
-    if floor and floor not in FLOORS:
+    floors = _floors(catalog)
+    if floor and floor not in floors:
         abort(400, description="病媒點位樓層無效。")
-    points = [p for p in POINTS.values() if (not kind or p.kind == kind) and (not floor or p.location == floor)]
-    return dict(points=points, selected_kind=kind, selected_floor=floor, floors=FLOORS)
+    points = [p for p in catalog.values() if (not kind or p.kind == kind) and (not floor or p.location == floor)]
+    # Keep additions next to the other labels of their type and floor.
+    order = {(kind, location): i for i, (kind, location) in
+             enumerate(dict.fromkeys((p.kind, p.location) for p in points))}
+    points.sort(key=lambda p: (order[p.kind, p.location], p.code))
+    return dict(points=points, selected_kind=kind, selected_floor=floor, floors=floors)
 
 
 def _station_page(pending_only):
-    selection = _point_list()
+    catalog = _catalog()
+    selection = _point_list(catalog)
     today = current_app.extensions["pest_now_utc"]().astimezone(TAIPEI).date()
     monday, sunday = period_bounds(today, "weekly")
     start = datetime.combine(monday, time.min, TAIPEI).astimezone(timezone.utc).replace(tzinfo=None)
     end = start + timedelta(days=7)
     query = select(PestRecord.kind, PestRecord.code).where(
         PestRecord.created_at >= start, PestRecord.created_at < end).distinct()
-    completed = POINTS.keys() & set(db.session.execute(query))
+    completed = catalog.keys() & set(db.session.execute(query))
     done_by_kind = Counter(kind for kind, _ in completed)
     return render_template("pest/home.html", **selection, pending_only=pending_only, monday=monday, sunday=sunday,
-                           total=len(POINTS), completed=len(completed), completed_points=completed, done_by_kind=done_by_kind,
-                           totals_by_kind=TOTALS_BY_KIND)
+                           total=len(catalog), completed=len(completed), completed_points=completed, done_by_kind=done_by_kind,
+                           totals_by_kind=Counter(kind for kind, _ in catalog))
 
 
 @bp.get("", strict_slashes=False)
@@ -280,18 +307,56 @@ def _point_qr(point):
     return _qr_bytes(current_app.config["PUBLIC_BASE_URL"].rstrip("/") + path)
 
 
+@bp.route("/points/new", methods=["GET", "POST"])
+def new_point():
+    kind = request.form.get("kind", "")
+    code = request.form.get("code", "").strip()
+    location = request.form.get("location", "").strip()
+
+    def page(error="", status=200):
+        return render_template("pest/new_point.html", selected_kind=kind, code=code, location=location,
+                               floors=_floors(_catalog()), error=error, duplicate=status == 409), status
+
+    if request.method == "GET":
+        return page()
+    user = current_app.extensions["pest_lock_user"]()
+    if not can_access_pest(user):
+        abort(403)
+    if any(len(request.form.getlist(key)) != 1 for key in ("kind", "code", "location")) or kind not in KINDS:
+        return page("請選擇設備類別並填妥編號和位置。", 400)
+    if not code.isascii() or not re.fullmatch(STATION_CODE, code.upper()):
+        return page("設備編號請用 1 至 8 位英數字、半形連字號和 2 位數字，例如 1F-15。", 400)
+    code = code.upper()
+    if not location or len(location) > 20 or not location.isprintable():
+        return page("請填寫樓層或位置，最多 20 字。", 400)
+    conflict = "這個類別已有相同編號，可直接補印原標籤。"
+    if _find_point(kind, code):
+        return page(conflict, 409)
+    db.session.add(PestStation(kind=kind, code=code, location=location, created_by=user.id))
+    try:
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        if _find_point(kind, code):
+            return page(conflict, 409)
+        raise
+    return redirect(url_for(".labels", kind=kind, code=code), code=303)
+
+
 @bp.get("/labels")
 def labels():
-    if g.user.role != "admin":
-        abort(403)
-    selection = _point_list()
+    catalog = _catalog()
+    selection = _point_list(catalog)
+    code = request.args.get("code", "").strip().upper()
+    if code:
+        if not re.fullmatch(STATION_CODE, code):
+            abort(400, description="設備編號格式不正確。")
+        selection["points"] = [p for p in selection["points"] if p.code == code]
     images = {(p.kind, p.code): "data:image/png;base64," + base64.b64encode(_point_qr(p)).decode("ascii")
               for p in selection["points"]}
-    return render_template("pest/labels.html", **selection, qr_images=images)
+    return render_template("pest/labels.html", **selection, qr_images=images, selected_code=code)
 
 
 @bp.get("/qr/<kind>/<code>.png")
 def qr(kind, code):
-    if g.user.role != "admin":
-        abort(403)
     return Response(_point_qr(_point(kind, code)), mimetype="image/png")

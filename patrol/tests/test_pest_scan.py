@@ -15,6 +15,18 @@ BOX = "/pest/check/box/1F-01"
 LAMP = "/pest/check/lamp/1F-01"
 
 
+def test_late_decoder_responses_cannot_reset_a_scan_on_an_approved_phone(application, auditors):
+    client = application.test_client()
+    login(client)
+    approve_browser(client, auditors["inspector"])
+    for asset in ("qr-frame.js", "patrol-scanner.js?v=scan-2", "vendor/jsqr-1.4.0.js", "pest.css"):
+        response = client.get("/static/" + asset)
+        assert response.status_code == 200 and "Set-Cookie" not in response.headers
+    opened = client.post("/pest/scan", data={"label": BOX})
+    assert opened.status_code == 303 and "Set-Cookie" in opened.headers
+    assert 'name="submission_id"' in client.get(BOX).text
+
+
 def test_missing_scan_cross_equipment_and_replaced_ticket_never_save_files(application, auditors):
     client = application.test_client()
     login(client)
