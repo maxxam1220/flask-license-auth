@@ -705,6 +705,26 @@ def test_compact_transition_cannot_lose_legacy_data_or_overwrite_manual_changes(
     assert (api.grid, semi.grid) == before and len(api.batches) == 1
 
 
+def test_compact_sheet_multi_output_finish_edit_and_removal(split_target):
+    client, api, semi = split_target
+    trim_semi_tab(semi)
+    extra = (DAY, "桑葚", *(None,) * 6, "桑葚肉", 12, "包", 2, *(None,) * 6)
+    assert client.sync([THIRD], [MATERIAL, extra])
+    assert all("userEnteredValue" not in c for c in semi.grid[2][2:8] + [semi.grid[2][12]])
+    assert [c["userEnteredValue"] for c in semi.grid[2][8:12]] == [
+        {"stringValue": "桑葚肉"}, {"numberValue": 12}, {"stringValue": "包"}, {"numberValue": 2}]
+    assert not client.sync([THIRD], [MATERIAL, extra])
+    assert client.sync([THIRD], [MATERIAL, (*extra[:9], 30, "包", 3, *extra[12:])])
+    assert semi.grid[2][9]["userEnteredValue"]["numberValue"] == 30
+    assert client.sync([THIRD], [MATERIAL])
+    assert all("userEnteredValue" not in c for c in semi.grid[2])
+    for invalid in ([extra], [OPEN, extra], [MATERIAL, (*extra[:4], 500, *extra[5:])],
+                    [MATERIAL, (*extra[:11], None, *extra[12:])], [MATERIAL, (*extra[:12], .25, *extra[13:])]):
+        with pytest.raises(ValueError):
+            client.sync([THIRD], invalid)
+    assert not client.sync([THIRD], [MATERIAL])
+
+
 def test_new_compact_tab_supports_empty_first_sync_and_retry(split_target):
     client, api, semi = split_target
     trim_semi_tab(semi)

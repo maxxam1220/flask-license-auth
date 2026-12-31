@@ -33,17 +33,40 @@
 {%- endmacro %}
 
 {% macro completion(run, options, expected=none) %}
+  {% set multi = options|length > 1 %}
   {% set valid = not expected or request.form.get('expected_options', expected) == expected %}
-  {% set index = request.form.get('output_index', run.output_index|string) if valid else '' %}
-  <label for="output-index">{{ bi('產出品名', 'Tên sản phẩm đầu ra') }}</label>
-  <select id="output-index" name="output_index" required>
-    <option value="" disabled{% if options|length == 1 %} hidden{% elif index not in range(options|length)|map('string')|list %} selected{% endif %}>請選擇產出(Chọn sản phẩm đầu ra)</option>
+  {% set posted = request.method == 'POST' %}
+  {% set chosen = request.form.getlist('output_index') if valid else [] %}
+  {% set saved = run.output_lines if not posted else [] %}
+  <fieldset id="run-outputs">
+    <legend>{{ bi('產出品名', 'Tên sản phẩm đầu ra') }}</legend>
+    <small class="production-help" data-multi-hint{% if not multi %} hidden{% endif %}>{{ bi('可複選，每種產出分別填寫數量和投入人數。', 'Có thể chọn nhiều sản phẩm. Nhập số lượng và số người cho từng sản phẩm.') }}</small>
+    <small class="alert-error" id="output-error" role="alert" hidden>{{ bi('請至少勾選一種產出。', 'Hãy chọn ít nhất một sản phẩm đầu ra.') }}</small>
+    <div id="output-lines">
     {% for product in options %}
-      <option value="{{ loop.index0 }}" data-unit="{{ product.unit|material_label }}"{% if loop.length == 1 or index == loop.index0|string %} selected{% endif %}>{{ product.name|material_label }} / {{ product.unit|material_label }}</option>
+      {% set i = loop.index0 %}
+      {% set previous = saved|selectattr('index', 'equalto', i)|first %}
+      {% set selected = not multi or previous is defined or i|string in chosen %}
+      {% set suffix = '_' ~ i if multi else '' %}
+      {% set source = '' if chosen|length == 1 and 'output_quantity' in request.form else suffix %}
+      {% set quantity = request.form.get('output_quantity' ~ source, previous.quantity if previous is defined else '') if valid and selected else '' %}
+      {% set people = request.form.get('workers' ~ source, previous.workers if previous is defined else '') if valid and selected else '' %}
+      <div class="output-line">
+        <label class="output-choice">
+          <input type="{{ 'checkbox' if multi else 'hidden' }}" name="output_index" value="{{ i }}"{% if multi and selected %} checked{% endif %}>
+          <strong data-product>{{ product.name|material_label }}</strong>
+          <span data-unit>{{ product.unit|material_label }}</span>
+        </label>
+        <div class="output-amounts"{% if not selected %} hidden{% endif %}>
+          <label>{{ bi('產出數量', 'Số lượng đầu ra') }}
+            <input name="output_quantity{{ suffix }}" type="number" min="0" max="999999999999" step="1" inputmode="numeric" required value="{{ quantity }}"{% if not selected %} disabled{% endif %}>
+          </label>
+          <label>{{ bi('投入人數', 'Số người tham gia') }}
+            <input name="workers{{ suffix }}" type="number" min="1" max="2147483647" step="1" inputmode="numeric" required value="{{ people }}"{% if not selected %} disabled{% endif %}>
+          </label>
+        </div>
+      </div>
     {% endfor %}
-  </select>
-  <label for="output-quantity">{{ bi('產出數量', 'Số lượng đầu ra') }} <strong id="product-unit" aria-live="polite"></strong></label>
-  <input id="output-quantity" name="output_quantity" type="number" min="0" max="999999999999" step="1" inputmode="numeric" required value="{{ request.form.get('output_quantity', run.output_quantity if run.output_quantity is not none else '') }}">
-  <label for="workers">{{ bi('投入人數', 'Số người tham gia') }}</label>
-  <input id="workers" name="workers" type="number" min="1" max="2147483647" step="1" inputmode="numeric" required value="{{ request.form.get('workers', run.workers or '') }}">
+    </div>
+  </fieldset>
 {% endmacro %}

@@ -1,4 +1,4 @@
-"""Publish one row per manufacturing run after commits, off the request thread."""
+"""Publish manufacturing batches and their output lines outside the request thread."""
 import json
 import logging
 import os
@@ -35,8 +35,8 @@ def _publish(client):
                 return False
         finished, semi = split_analytics_rows()
         updated = client.sync(finished, semi)
-    logger.info("Production Sheets %s, %d finished-product and %d semi-finished runs",
-                "updated" if updated else "verified", len(finished), len(semi))
+    logger.info("Production Sheets %s, %d finished-product and %d semi-finished runs (%d semi-finished rows)",
+                "updated" if updated else "verified", len(finished), sum(row[2] is not None for row in semi), len(semi))
     return True
 
 

@@ -1,5 +1,5 @@
 """Preserve manufacturing and pest history across item kind and material workflow migrations."""
-from datetime import timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
 import os
 
@@ -239,3 +239,65 @@ def test_partial_material_upgrade_rolls_back():
         for model in (ProductionJob, ProductionRun):
             assert "output_options" not in {c["name"] for c in inspect(conn).get_columns(model.__tablename__)}
         assert conn.exec_driver_sql("SELECT workers FROM patrol_production_runs WHERE id=9").scalar_one() == 2
+
+
+def _check_multiple_output_upgrade(database):
+    upgrade_schema(database)
+    runs = ProductionRun.__table__
+    options = [{"name": "桑葚汁", "unit": "瓶"}, {"name": "桑葚肉", "unit": "包"}]
+    with database.begin() as conn:
+        conn.execute(User.__table__.insert().values(
+            id=31, username="worker31", display_name="報工員", password_hash="saved-hash",
+            role="production_worker", production_revision=15))
+        conn.execute(ProductionJob.__table__.insert().values(
+            id=25, name="桑葚", created_by_id=31, kind="semi", output_options=options))
+        start = datetime(2026, 12, 30, 2, 0)
+        insert = runs.insert().values(user_id=31, job_id=25, planned_quantity=500, defect_quantity=50,
+                                      started_at=start)
+        conn.execute(insert.values(id=7, workers=3, actual_quantity=500, ended_at=start))
+        material = insert.values(kind="semi", output_options=options)
+        conn.execute(material.values(id=8, workers=2, output_index=1, output_quantity=500, version=4, ended_at=start))
+        conn.execute(material.values(id=9))
+        conn.exec_driver_sql("ALTER TABLE patrol_production_runs DROP COLUMN additional_outputs")
+        conn.execute(SchemaVersion.__table__.delete())
+        conn.execute(SchemaVersion.__table__.insert().values(version=28))
+
+    assert upgrade_schema(database) == LATEST_VERSION
+    assert upgrade_schema(database) == LATEST_VERSION
+    extra = [dict(index=1, quantity=85, workers=3)]
+    with Session(database) as session:
+        old, single, active = session.scalars(select(ProductionRun).order_by(ProductionRun.id))
+        assert all(run.additional_outputs is None for run in (old, single, active))
+        assert old.output_lines == active.output_lines == []
+        assert single.version == 4 and single.output_lines == [
+            dict(index=1, name="桑葚肉", unit="包", quantity=500, workers=2)]
+        end = active.started_at + timedelta(hours=1)
+    with database.begin() as conn:
+        update = runs.update().where(runs.c.id == 9)
+        finish = update.values(ended_at=end, output_index=0, output_quantity=400, workers=2)
+        for bad in (runs.update().where(runs.c.id == 7).values(additional_outputs=extra),
+                    update.values(additional_outputs=extra), finish.values(additional_outputs=[]),
+                    finish.values(additional_outputs=extra * 2)):
+            with pytest.raises(IntegrityError), conn.begin_nested():
+                conn.execute(bad)
+        conn.execute(finish.values(additional_outputs=extra))
+        conn.execute(ProductionJob.__table__.update().values(output_options=options[:1]))
+    assert upgrade_schema(database) == LATEST_VERSION
+    with Session(database) as session:
+        completed = session.get(ProductionRun, 9)
+        assert completed.output_lines == [
+            dict(index=0, name="桑葚汁", unit="瓶", quantity=400, workers=2),
+            dict(index=1, name="桑葚肉", unit="包", quantity=85, workers=3)]
+        assert completed.net_kg == 450 and completed.yield_ratio == Decimal("0.9")
+        completed.additional_outputs = None
+        session.commit()
+        assert len(completed.output_lines) == 1
+
+
+def test_upgrade_v28_sqlite():
+    _check_multiple_output_upgrade(create_engine("sqlite:///:memory:"))
+
+
+@pytest.mark.skipif(not os.environ.get("PATROL_TEST_POSTGRES_URL"), reason="Requires isolated local PostgreSQL")
+def test_upgrade_v28_postgres(engine):
+    _check_multiple_output_upgrade(engine)

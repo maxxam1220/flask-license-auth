@@ -57,14 +57,28 @@
     calculate();
   }
 
-  const output = id("output-index");
-  const showUnit = () => {
-    id("product-unit").textContent = output.selectedOptions[0]?.dataset.unit || "";
-  };
-  if (output) {
-    output.addEventListener("change", showUnit);
-    window.addEventListener("pageshow", showUnit);
-    showUnit();
+  const lines = id("output-lines");
+  const errorLabel = id("output-error");
+  function updateLines() {
+    let selected = false;
+    for (const row of lines.children) {
+      const choice = row.querySelector('[name="output_index"]');
+      const active = choice.type === "hidden" || choice.checked;
+      const group = row.querySelector(".output-amounts");
+      group.hidden = !active;
+      for (const input of group.querySelectorAll("input")) input.disabled = !active;
+      selected ||= active;
+    }
+    lines.querySelector('[name="output_index"]').setCustomValidity(selected ? "" : errorLabel.textContent);
+    if (selected) errorLabel.hidden = true;
+  }
+  if (lines) {
+    lines.addEventListener("change", updateLines);
+    lines.addEventListener("invalid", event => {
+      if (event.target.name === "output_index") errorLabel.hidden = false;
+    }, true);
+    window.addEventListener("pageshow", updateLines);
+    updateLines();
   }
   const job = id("edit-job");
   const revision = job?.form.elements.expected_options;
@@ -73,17 +87,29 @@
       const data = job.selectedOptions[0].dataset;
       if (revision.value === data.revision) return;
       revision.value = data.revision;
-      if (!output) return;
+      if (!lines) return;
       const choices = JSON.parse(data.choices);
-      output.length = 1;
-      output.options[0].hidden = choices.length === 1;
-      choices.forEach(([name, unit], i) => {
-        const option = new Option(name + " / " + unit, String(i));
-        option.dataset.unit = unit;
-        output.add(option);
+      const multi = choices.length > 1;
+      const sample = lines.firstElementChild;
+      const rows = choices.map(([name, unit], i) => {
+        const row = sample.cloneNode(true);
+        const choice = row.querySelector('[name="output_index"]');
+        choice.type = multi ? "checkbox" : "hidden";
+        choice.value = String(i);
+        choice.checked = choice.defaultChecked = false;
+        row.querySelector("[data-product]").textContent = name;
+        row.querySelector("[data-unit]").textContent = unit;
+        for (const field of ["output_quantity", "workers"]) {
+          const input = row.querySelector('input[name^="' + field + '"]');
+          input.name = multi ? field + "_" + i : field;
+          input.value = input.defaultValue = "";
+        }
+        return row;
       });
-      output.selectedIndex = choices.length === 1 ? 1 : 0;
-      showUnit();
+      lines.replaceChildren(...rows);
+      id("run-outputs").querySelector("[data-multi-hint]").hidden = !multi;
+      errorLabel.hidden = true;
+      updateLines();
     };
     job.addEventListener("change", refresh);
     window.addEventListener("pageshow", refresh);

@@ -21,14 +21,30 @@
   <td data-label="{{ material_label_text('實際投入量') }}">{{ run.net_kg|production_quantity }} KG</td>
   {% if legacy_column %}<td class="production-na"></td>{% endif %}
   <td data-label="{{ material_label_text('原料良率') }}">{{ percent_label(run.yield_ratio) }}</td>
-  <td data-label="{{ material_label_text('產出品名') }}" class="production-output-name">
-    {{ (run.output_name|material_label if is_history else run.output_name) if run.ended_at else '—' }}
-  </td>
-  <td data-label="{{ material_label_text('產出數量') }}">{% if run.ended_at %}{{ run.output_quantity }} {{ run.output_unit|material_label if is_history else run.output_unit }}{% else %}—{% endif %}</td>
+  {% set outputs = run.output_lines %}
+  {% if outputs|length > 1 %}
+    <td class="production-outputs" colspan="3">
+      <ul aria-label="產出明細(Chi tiết sản phẩm đầu ra)">
+        {% for line in outputs %}
+        <li>
+          <strong>{{ line.name|material_label if is_history else line.name }}</strong>
+          <span><span class="sr-only">{{ bi('產出數量', material_labels['產出數量']) }}</span>{{ line.quantity }} {{ line.unit|material_label if is_history else line.unit }}</span>
+          <span><span class="sr-only">{{ bi('投入人數', material_labels['投入人數']) }}</span>{{ line.workers }} {{ bi('人', 'người') if is_history else '人' }}</span>
+        </li>
+        {% endfor %}
+      </ul>
+    </td>
+  {% else %}
+    <td data-label="{{ material_label_text('產出品名') }}" class="production-output-name">
+      {{ (run.output_name|material_label if is_history else run.output_name) if run.ended_at else '—' }}
+    </td>
+    <td data-label="{{ material_label_text('產出數量') }}">{% if run.ended_at %}{{ run.output_quantity }} {{ run.output_unit|material_label if is_history else run.output_unit }}{% else %}—{% endif %}</td>
+    <td data-label="{{ material_label_text('投入人數') }}">{{ run.workers if run.workers is not none else '—' }}</td>
+  {% endif %}
 {%- endmacro %}
 {% block head %}
   {{ super() }}
-  <link rel="stylesheet" href="{{ url_for('static', filename='production-reports.css', v='materials-1') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='production-reports.css', v='materials-2') }}">
 {% endblock %}
 {% block content %}
 <div class="page-heading"><div><h1>{{ bi('報工查詢', 'Tra cứu báo công') if is_history else title }}</h1>
@@ -108,8 +124,8 @@
           <td data-label="{{ mobile_label('實際投入量') }}">{{ run.actual_quantity|production_quantity }}</td>
           {% if show_loss %}<td data-label="{{ mobile_label('損耗率') }}">{{ report_loss(run) }}</td>{% endif %}
           {% if show_material %}<td class="production-na" colspan="3"></td>{% endif %}
+          <td data-label="{{ mobile_label('投入人數') }}">{{ run.workers if run.workers is not none else '—' }}</td>
         {% endif %}
-        <td data-label="{{ mobile_label('投入人數') }}">{{ run.workers if run.workers is not none else '—' }}</td>
         <td data-label="{{ mobile_label('操作') }}"><div class="production-record-actions">
           {% if run.user_id == current_user.id %}<a href="{{ url_for('.edit_run', run_id=run.id, **return_filters) }}" aria-label="編輯 {{ run.job.name }} 報工 #{{ run.id }}(Chỉnh sửa báo công #{{ run.id }} cho {{ run.job.name }})">{{ bi('編輯', 'Chỉnh sửa') }}</a>{% endif %}
           {% if manager %}<a class="production-delete" href="{{ url_for('.delete_run', run_id=run.id, **return_filters) }}" aria-label="刪除 {{ run.job.name }} 報工 #{{ run.id }}(Xóa báo công #{{ run.id }} cho {{ run.job.name }})">{{ bi('刪除', 'Xóa') }}</a>{% endif %}

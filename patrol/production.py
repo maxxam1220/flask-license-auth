@@ -120,9 +120,9 @@ def start_revision(employee_id, midnight, item=None):
     return f"{revision}/{item.id}/{item.kind}/{quote(item.name, safe='')}{suffix}"
 
 
-def read_workers():
-    raw_workers = request.form.get("workers", "").strip()
-    if (len(request.form.getlist("workers")) != 1 or not re.fullmatch(r"[0-9]{1,10}", raw_workers)
+def read_workers(field="workers"):
+    raw_workers = request.form.get(field, "").strip()
+    if (len(request.form.getlist(field)) != 1 or not re.fullmatch(r"[0-9]{1,10}", raw_workers)
             or not 1 <= int(raw_workers) <= 2147483647):
         raise ValueError("投入人數請填寫大於零的整數。")
     return int(raw_workers)

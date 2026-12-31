@@ -174,6 +174,16 @@ def _semi_row(run):
     return (*_run_columns(run), *material, run.workers, _duration_days(run), *legacy)
 
 
+def _semi_export_rows(run):
+    """One numeric line per output. Only the first owns batch counts, weights and time."""
+    first = _semi_row(run)
+    yield first
+    if run.additional_outputs:
+        for line in run.output_lines[1:]:
+            yield (*first[:2], *(None,) * 6, line["name"], line["quantity"], line["unit"],
+                   line["workers"], *(None,) * 6)
+
+
 def split_analytics_rows():
     """Read both cloud tabs from the same statement, preserving duplicate runs in start order."""
     query = _analytics_query([ProductionRun.deleted_at.is_(None)]).execution_options(yield_per=256)
@@ -181,7 +191,7 @@ def split_analytics_rows():
     with db.session.scalars(query) as runs:
         for run in runs:
             if run.kind == "semi":
-                semi.append(_semi_row(run))
+                semi.extend(_semi_export_rows(run))
             else:
                 finished.append(_analytics_row(run))
     return finished, semi
@@ -237,6 +247,7 @@ def _analytics_download(filters, jobs, rows):
     widths = {"finished": (14, 40, 14, 14, 16, 20, 20, 20, 14, 16, 14, 14),
               "semi": (14, 40, 14, 14, 20, 20, 22, 16, 40, 18, 12, 16, 16, 20, 22, 20, 16, 16)}
     counts = dict.fromkeys(sheets, 0)
+    row_counts = dict.fromkeys(sheets, 0)
     for kind, sheet in sheets.items():
         sheet.freeze_panes = "C2"
         for i, width in enumerate(widths[kind], 1):
@@ -245,13 +256,15 @@ def _analytics_download(filters, jobs, rows):
     runs = finished = 0
     for run in rows:
         sheet = sheets[run.kind]
-        values = _semi_row(run) if run.kind == "semi" else _analytics_row(run)
-        sheet.append([data_cell(sheet, label, value) for label, value in zip(headers[run.kind], values, strict=True)])
+        lines = _semi_export_rows(run) if run.kind == "semi" else (_analytics_row(run),)
+        for values in lines:
+            sheet.append([data_cell(sheet, label, value) for label, value in zip(headers[run.kind], values, strict=True)])
+            row_counts[run.kind] += 1
         counts[run.kind] += 1
         runs += 1
         finished += int(run.ended_at is not None)
     for kind, sheet in sheets.items():
-        sheet.auto_filter.ref = f"A1:{get_column_letter(len(headers[kind]))}{counts[kind] + 1}"
+        sheet.auto_filter.ref = f"A1:{get_column_letter(len(headers[kind]))}{row_counts[kind] + 1}"
 
     criteria.column_dimensions["A"].width = 22
     criteria.column_dimensions["B"].width = 86
@@ -270,7 +283,7 @@ def _analytics_download(filters, jobs, rows):
     criteria.append(["製成品與舊版半成品", "上工記錄生產數量與投入人數，下工記錄實際投入量與不良數量。"])
     criteria.append(["不良率", "製成品與舊版半成品的不良數量除以實際投入量。實際投入量為零或尚未下工時留白。"])
     criteria.append(["舊版損耗率", "僅保留舊版半成品下工時填寫的百分比。"])
-    criteria.append(["半成品", "上工記錄原料投入與不良公斤數，實際投入量為兩者之差。下工記錄單一產出品項、數量、單位及投入人數。"])
+    criteria.append(["半成品", "每種產出各列數量、單位和投入人數。同一筆報工的完工筆數、原料重量、良率和工時只列於第一列。"])
     criteria.append(["原料良率", "實際投入量（KG）除以投入數量（KG）。舊版紀錄留白。"])
     criteria.append(["工時", "每筆報工從上工到實際下工的經過時間，以秒為單位四捨五入。進行中的紀錄留白。"])
     criteria.append(["資料範圍", "沿用查詢時的報工編號上限，採用匯出時最新更正資料，排除已刪除紀錄。"])

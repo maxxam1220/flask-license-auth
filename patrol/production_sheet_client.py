@@ -89,19 +89,29 @@ def _report_rows(rows):
 
 def _semi_rows(rows):
     result = []
+    batch = None
     for row in rows:
         if (len(row) != len(SEMI_HEADERS) or not isinstance(row[0], date) or isinstance(row[0], datetime)
-                or not isinstance(row[1], str) or not row[1] or tuple(row[2:4]) not in ((0, 1), (1, 0))):
+                or not isinstance(row[1], str) or not row[1]):
+            raise ValueError("Invalid semi-finished report row.")
+        continuation = tuple(row[2:4]) == (None, None)
+        if continuation:
+            if (batch != row[:2] or any(v is not None for v in (*row[4:8], *row[12:]))
+                    or any(v is None for v in row[8:12])):
+                raise ValueError("Invalid additional output row.")
+        elif tuple(row[2:4]) not in ((0, 1), (1, 0)):
             raise ValueError("Invalid semi-finished report row.")
         # Old runs have unitless quantities in N:R. Never infer KG or output
         # from them, including while an old run is still in progress.
-        if row[13] is not None:
+        elif row[13] is not None:
             if any(v is not None for v in row[4:11]):
                 raise ValueError("Mixed old and new semi-finished quantities.")
         elif (any(v is not None for v in row[13:]) or any(v is None for v in row[4:8])
               or (row[2] and any(v is None for v in row[8:12]))
               or (row[3] and any(v is not None for v in row[8:12]))):
             raise ValueError("Invalid material report row.")
+        if not continuation:
+            batch = row[:2] if row[2] and row[13] is None else None
         for text in (row[8], row[10]):
             if text is not None and (not isinstance(text, str) or not text):
                 raise ValueError("Invalid output name or unit.")

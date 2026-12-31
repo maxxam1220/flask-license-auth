@@ -50,6 +50,43 @@ def test_material_history_uses_kg_and_translates_only_the_selected_output(applic
     assert "舊版(Phiên bản cũ)" in mixed and "4.00%" in mixed and "8 KG" not in mixed
 
 
+def test_two_outputs_pair_quantities_with_headcounts_without_repeating_batch(application, actors_only):
+    worker = actors_only["inspector"]
+    options = [{"name": "桑葚汁", "unit": "瓶"}, {"name": "桑葚肉", "unit": "包"}]
+    job = ProductionJob(name="桑葚", kind="semi", created_by_id=worker.id, output_options=options)
+    start = datetime(2026, 12, 10, 1)
+    run = ProductionRun(job=job, user=worker, kind="semi", output_options=options, started_at=start,
+                        ended_at=start + timedelta(hours=2), planned_quantity=500, defect_quantity=50,
+                        output_index=0, output_quantity=300, workers=4,
+                        additional_outputs=[{"index": 1, "quantity": 80, "workers": 2}])
+    db.session.add(run)
+    db.session.commit()
+    job.output_options = [{"name": "其他產出", "unit": "盒"}]
+    db.session.commit()
+    filters = {"date_from": "2026-12-10", "date_to": "2026-12-10", "kind": "semi"}
+    client = application.test_client()
+    login(client)
+    history = client.get("/production/history", query_string=filters).text
+    assert "共 1 筆" in history and history.count(f"/history/{run.id}/edit") == 1
+    assert "Nước dâu tằm" in history and "Thịt quả dâu tằm" in history
+    assert "300 瓶(chai)" in history and "80 包(gói)" in history
+    assert f"/history/{run.id}/delete" not in history
+    admin = application.test_client()
+    login(admin, "manager")
+    analytics = admin.get("/production/analytics", query_string=filters).text
+    assert "共 1 筆 · 已完工 1 筆 · 進行中 0 筆" in analytics
+    assert analytics.count("2:00:00") == 1 and analytics.count("查看明細") == 1
+    confirmation = admin.get(f"/production/history/{run.id}/delete").text
+    for html in (history, analytics, confirmation):
+        page = visible(html)
+        assert page.count("450 KG") == page.count("90.00%") == 1
+        assert "其他產出" not in page and "6 人" not in page
+        juice, pulp = page.split("桑葚汁", 1)[1].split("桑葚肉", 1)
+        assert "300 瓶" in juice and "4 人" in juice
+        assert "80 包" in pulp and "2 人" in pulp
+    assert "確認刪除這筆報工" in confirmation
+
+
 @pytest.mark.parametrize("language", ["zh-Hant", "vi", "id"])
 def test_worker_sees_both_languages_without_renaming_items(application, actors_only, language):
     user = actors_only["inspector"]

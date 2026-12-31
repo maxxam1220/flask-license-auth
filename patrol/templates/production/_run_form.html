@@ -30,7 +30,7 @@
     <h2>{{ bi('填寫上工資料', 'Nhập thông tin bắt đầu') }}</h2>
     {{ kind_tag(item) }}
     {% if item.output_options %}
-      <p>{{ bi('下工時選擇一種產出', 'Chọn một sản phẩm đầu ra khi kết thúc') }}</p>
+      <p>{{ bi('下工產出（可複選）', 'Sản phẩm đầu ra khi kết thúc, có thể chọn nhiều') if item.output_options|length > 1 else bi('下工產出', 'Sản phẩm đầu ra khi kết thúc') }}</p>
       {{ material.products(item.output_options) }}
     {% endif %}
   {% endif %}

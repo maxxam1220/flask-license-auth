@@ -18,6 +18,13 @@
 .production-report-table .production-report-kind { color: #17615b; font-weight: 650; }
 .production-report-table time { font-variant-numeric: tabular-nums; }
 .production-report-table td { overflow-wrap: anywhere; }
+.production-outputs ul { margin: 0; padding: 0; list-style: none; }
+.production-outputs li {
+  display: grid; grid-template-columns: minmax(0, 1.4fr) repeat(2, minmax(0, 1fr));
+  gap: .5rem; align-items: center; padding: .5rem 0;
+  overflow-wrap: anywhere; font-variant-numeric: tabular-nums;
+}
+.production-outputs li + li { border-top: 1px solid #d6e1d9; }
 .production-report-table th { letter-spacing: normal; vertical-align: top; }
 .production-report-table th .production-vi { display: block; margin: .2rem 0 0; white-space: normal; text-wrap: balance; }
 .production-run-table td[data-label="工時"] { white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -35,6 +42,7 @@
   .production-run-table td:first-child { min-width: 10rem; }
   .production-run-table td:not(:first-child) { font-variant-numeric: tabular-nums; overflow-wrap: normal; }
   .production-run-table td.production-output-name { min-width: 7rem; overflow-wrap: anywhere; }
+  .production-outputs ul { min-width: 17rem; }
   .production-history-table th { min-width: 5rem; }
   .production-history-table th:first-child { min-width: 7rem; }
   .production-history-table th:is(:nth-child(3), :nth-child(4), :nth-child(7)) { min-width: 6rem; }
@@ -55,6 +63,12 @@
   .table-scroll.production-report-table td { display: grid; grid-template-columns: 46% minmax(0, 1fr); align-items: center; gap: .5rem; padding: .35rem 0; border: 0; text-align: right; font-size: .9rem; }
   .table-scroll.production-report-table td::before { content: attr(data-label); text-align: left; white-space: pre-line; font-size: .875rem; line-height: 1.4; color: #496353; }
   .table-scroll.production-report-table td.production-na { display: none; }
+  .table-scroll.production-report-table td.production-outputs { display: block; text-align: left; }
+  .table-scroll.production-report-table td.production-outputs::before { content: none; }
+  .production-outputs ul { background: #f2f7f3; border-radius: .45rem; padding-inline: .7rem; }
+  .production-outputs li { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .2rem .6rem; }
+  .production-outputs strong { grid-column: 1 / -1; }
+  .production-outputs li > span:last-child { text-align: right; }
   .production-analytics-filter label:has(select) { grid-column: 1 / -1; }
   .production-history-table .badge { justify-self: end; }
   .production-record-actions { justify-content: end; gap: .25rem .75rem; }

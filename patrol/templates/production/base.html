@@ -11,7 +11,7 @@
   <link rel="icon" type="image/x-icon" href="{{ url_for('static', filename='logo.ico') }}">
   <title>{{ title|default('報工首頁') }} · 鮮沛製造報工</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='app.css', v='calendar-1') }}">
-  <link rel="stylesheet" href="{{ url_for('static', filename='production.css', v='materials-1') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='production.css', v='multi-1') }}">
   {% block head %}{% endblock %}
 </head>
 <body class="production-site {% if not workspace_nav %}guest-body{% endif %} {% block body_class %}{% endblock %}">
@@ -49,7 +49,7 @@
   <script defer src="{{ url_for('static', filename='production-loss.js', v='materials-1') }}"></script>
 {% endif %}
 {% if workspace_nav and request.endpoint in ('production.home', 'production.job', 'production.edit_run', 'production.edit_job', 'production.qrs') %}
-  <script defer src="{{ url_for('static', filename='production-materials.js', v='1') }}"></script>
+  <script defer src="{{ url_for('static', filename='production-materials.js', v='multi-1') }}"></script>
 {% endif %}
 </body>
 </html>

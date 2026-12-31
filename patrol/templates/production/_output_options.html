@@ -4,7 +4,7 @@
 {% set count = [names|length if names else saved|length, 1]|max %}
 <fieldset id="product-choices" class="product-choices">
   <legend>{{ bi('半成品產出設定', 'Thiết lập đầu ra của bán thành phẩm') }}</legend>
-  <small class="production-help">{{ bi('原料以 KG 投入。每筆下工只選一種產出。', 'Nguyên liệu tính bằng kg. Mỗi lần kết thúc chỉ chọn một sản phẩm đầu ra.') }}</small>
+  <small class="production-help">{{ bi('原料以 KG 投入。下工時可勾選多種產出，分別填寫數量和投入人數。', 'Nguyên liệu tính bằng kg. Khi kết thúc, có thể chọn nhiều sản phẩm và nhập riêng số lượng, số người cho từng sản phẩm.') }}</small>
   <div id="product-list">
     {% for i in range([count, 12]|min) %}
     <div class="product-row">

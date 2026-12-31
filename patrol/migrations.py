@@ -22,7 +22,7 @@ from pest_models import PestPhoto, PestRecord, PestStation
 from scale_models import Scale, ScaleEvent, seed_scales
 
 
-LATEST_VERSION = 28
+LATEST_VERSION = 29
 MIGRATION_LOCK_ID = 714032610302
 BASE_TABLES = frozenset({
     "patrol_users", "patrol_points", "patrol_point_schedules",
@@ -171,6 +171,10 @@ def _upgrade_locked(connection) -> int:
             _upgrade_v26_to_v27(connection)
         if current < 28:
             PestStation.__table__.create(connection, checkfirst=True)
+        if current < 29:
+            # SQL NULL preserves existing single-product records, including open runs.
+            runs = ProductionRun.__table__
+            _add_missing_columns(connection, runs.name, [runs.c.additional_outputs])
 
     version_table.create(connection, checkfirst=True)
     _validate_current(connection)
@@ -827,7 +831,7 @@ def _validate_production_kinds(inspector):
                         raise SchemaMigrationError(f"Missing or invalid manufacturing constraint: {rule.name}.")
         if "loss_rate" in table.c:
             for name, expected_type in (("workers", db.Integer), ("output_index", db.Integer),
-                                        ("output_quantity", db.BigInteger)):
+                                        ("output_quantity", db.BigInteger), ("additional_outputs", db.JSON)):
                 column = columns.get(name)
                 if (not column or not column["nullable"] or column["default"] is not None
                         or not isinstance(column["type"], expected_type)):

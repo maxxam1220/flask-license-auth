@@ -51,6 +51,13 @@ class ProductionRun(_ProductKind, db.Model):
     output_options = db.Column(db.JSON(none_as_null=True))
     output_index = db.Column(db.Integer)
     output_quantity = db.Column(db.BigInteger)
+    # The first line stays in output_index, output_quantity and workers.
+    # Other lines use {index, quantity, workers} against the same frozen options.
+    additional_outputs = db.Column(db.JSON(none_as_null=True), db.CheckConstraint(
+        "additional_outputs IS NULL OR (ended_at IS NOT NULL AND output_options IS NOT NULL "
+        "AND json_array_length(additional_outputs) > 0 "
+        "AND json_array_length(additional_outputs) < json_array_length(output_options))",
+        name="production_additional_outputs"))
     started_at = db.Column(db.DateTime, nullable=False, default=utcnow, index=True)
     ended_at = db.Column(db.DateTime)
     # Percentage points (2.50 means 2.5%). Blank and zero have different meanings.
@@ -118,3 +125,13 @@ class ProductionRun(_ProductKind, db.Model):
     @property
     def output_unit(self):
         return self._selected_output.get("unit")
+
+    @property
+    def output_lines(self):
+        """Each completed product has its own quantity, unit and headcount."""
+        if self.ended_at is None or not self.is_material:
+            return []
+        first = dict(index=self.output_index, quantity=self.output_quantity, workers=self.workers)
+        return [dict(line, name=self.output_options[line["index"]]["name"],
+                     unit=self.output_options[line["index"]]["unit"])
+                for line in [first, *(self.additional_outputs or [])]]

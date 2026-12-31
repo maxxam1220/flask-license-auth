@@ -208,6 +208,38 @@ def test_material_run_snapshots_and_legacy_quantities_in_both_tabs(application, 
     assert all(row[8] != "桑葚肉" for row in corrected) and corrected[-1][6:8] == (0, 0)
 
 
+def test_multiple_outputs_have_numeric_rows_and_one_batch_in_excel_and_sheets(application, actors_only):
+    worker = actors_only["inspector"]
+    job = ProductionJob(name="桑葚", kind="semi", created_by_id=worker.id)
+    start = datetime(2026, 12, 10, 2)
+    run = ProductionRun(job=job, user=worker, kind="semi", started_at=start,
+                        ended_at=start + timedelta(hours=2), planned_quantity=500, defect_quantity=50,
+                        output_options=[dict(name="桑葚汁", unit="瓶"), dict(name="桑葚肉", unit="包")],
+                        workers=2, output_index=0, output_quantity=300,
+                        additional_outputs=[dict(index=1, quantity=80, workers=3)])
+    db.session.add(run)
+    db.session.commit()
+    _, lines = split_analytics_rows()
+    assert lines == [
+        (start.date(), "桑葚", 1, 0, 500, 50, 450, Decimal(".9"), "桑葚汁", 300, "瓶", 2, 2/24, *(None,)*5),
+        (start.date(), "桑葚", *(None,)*6, "桑葚肉", 80, "包", 3, *(None,)*6)]
+    client = application.test_client()
+    login(client, "manager")
+    report = client.get("/production/analytics", query_string={**DAY, "kind": "semi"})
+    assert "共 1 筆 · 已完工 1 筆" in report.text
+    book = read_export(client.get(export_link(report)))
+    try:
+        sheet = book["半成品"]
+        assert sheet.auto_filter.ref == "A1:R3"
+        assert [cell.value for cell in sheet[2][8:13]] == ["桑葚汁", 300, "瓶", 2, timedelta(hours=2)]
+        assert [cell.value for cell in sheet[3]] == [start.replace(hour=0), *lines[1][1:]]
+        assert all(sheet[address].data_type == "n" for address in ("J2", "J3", "L2", "L3"))
+        criteria = dict(book["查詢條件"].values)
+        assert criteria["報工筆數"] == criteria["半成品筆數"] == criteria["已完工筆數"] == 1
+    finally:
+        book.close()
+
+
 def test_material_zero_output_rounding_and_excel_text_safety(application, actors_only):
     user = actors_only["inspector"]
     job = ProductionJob(name="新原料", kind="semi", created_by_id=user.id)

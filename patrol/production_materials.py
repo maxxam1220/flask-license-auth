@@ -50,8 +50,13 @@ def read_options(kind):
 
 
 def reject_fields(fields):
-    if fields.intersection(request.form):
+    if (fields.intersection(request.form) or "additional_outputs" in request.form
+            or ("output_index" in fields and _indexed_fields())):
         raise ValueError(BAD_FORM)
+
+
+def _indexed_fields():
+    return {name for name in request.form if name.startswith(("output_quantity_", "workers_", "output_index_"))}
 
 
 def material_input():
@@ -69,9 +74,27 @@ def material_output(options):
     from production import read_workers
 
     reject_fields(LEGACY_FIELDS)
-    indices, amounts = request.form.getlist("output_index"), request.form.getlist("output_quantity")
-    if len(indices) != 1 or indices[0] not in {str(i) for i in range(len(options))}:
-        raise ValueError("請選擇一種產出品名。(Hãy chọn một sản phẩm đầu ra.)")
-    if len(amounts) != 1 or not re.fullmatch(r"[0-9]{1,12}", amounts[0]):
-        raise ValueError("產出數量請填 0 至 999999999999 的整數。(Nhập số nguyên từ 0 đến 999999999999.)")
-    return dict(output_index=int(indices[0]), output_quantity=int(amounts[0]), workers=read_workers())
+    indices = request.form.getlist("output_index")
+    if not indices:
+        raise ValueError("請至少勾選一種產出。(Hãy chọn ít nhất một sản phẩm đầu ra.)")
+    if len(indices) != len(set(indices)) or not set(indices) <= {str(i) for i in range(len(options))}:
+        raise ValueError(BAD_FORM)
+    # A single product (or a form opened before the upgrade) posts the original
+    # scalar fields. Checkbox values are keyed by the frozen choice, never order.
+    indexed = _indexed_fields()
+    if indexed:
+        expected = {f"{field}_{i}" for i in indices for field in ("output_quantity", "workers")}
+        if indexed != expected or "workers" in request.form or "output_quantity" in request.form:
+            raise ValueError("請為每個勾選的產出填寫數量和人數。(Nhập số lượng và số người cho từng sản phẩm đã chọn.)")
+    elif len(indices) != 1:
+        raise ValueError(BAD_FORM)
+    lines = []
+    for index in sorted(map(int, indices)):
+        suffix = f"_{index}" if indexed else ""
+        amounts = request.form.getlist("output_quantity" + suffix)
+        if len(amounts) != 1 or not re.fullmatch(r"[0-9]{1,12}", amounts[0]):
+            raise ValueError("產出數量請填 0 至 999999999999 的整數。(Nhập số nguyên từ 0 đến 999999999999.)")
+        lines.append(dict(index=index, quantity=int(amounts[0]), workers=read_workers("workers" + suffix)))
+    first = lines[0]
+    return dict(output_index=first["index"], output_quantity=first["quantity"], workers=first["workers"],
+                additional_outputs=lines[1:] or None)
