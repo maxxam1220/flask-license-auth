@@ -233,12 +233,12 @@ def _photo_column(ws, row, first, last, photos, streams, *, empty='未附照片'
     return row
 
 
-def _detail(ws, issue, index, events, resolution, streams, start_row):
+def _detail(ws, issue, overview_row, events, resolution, streams, start_row):
     if start_row > 1:
         ws.row_breaks.append(Break(id=start_row - 1))
     _merged(ws, start_row, 1, 13, f'異常案件 #{issue.inspection_id}').font = TITLE
     ws.row_dimensions[start_row].height = 32
-    _link(_merged(ws, start_row + 1, 1, 6, '返回異常總表'), '異常總表', f'A{index + 5}')
+    _link(_merged(ws, start_row + 1, 1, 6, '返回異常總表'), '異常總表', f'A{overview_row}')
     _merged(ws, start_row + 1, 8, 13, '目前狀態：' + STATUS_LABELS[issue.status])
     ws.row_dimensions[start_row + 1].height = 26
     row = _text_block(ws, start_row + 2, 1, 13, f'{issue.responsible_team}　{issue.floor}　{issue.point_code}　{issue.point_name}', 110)
@@ -370,7 +370,7 @@ def build_missed_workbook(rows):
         workbook.close()
 
 
-def build_issue_workbook(rows, *, generated_at=None, filter_description=''):
+def build_issue_workbook(rows, *, generated_at=None, filter_description='', compact=False):
     """Return a rewound SpooledTemporaryFile containing a complete XLSX.
 
     ``rows`` contains authorized ExportIssue DTOs in caller-selected order.
@@ -394,15 +394,17 @@ def build_issue_workbook(rows, *, generated_at=None, filter_description=''):
         _merged(ws, 2, 5, 6, '匯出時間（台北）')
         _merged(ws, 2, 7, 9, generated_at or datetime.now(timezone.utc))
         ws.row_dimensions[2].height = 25
-        _merged(ws, 3, 1, 15, filter_description or '依目前查詢條件匯出')
-        ws.row_dimensions[3].height = 32
-        _merged(ws, 4, 1, 15, '點「開啟明細」查看前後照片與完整歷程；「最近結案」可能是重新開啟前的處理紀錄。')
-        ws.row_dimensions[4].height = 25
+        header_row = 3 if compact else 5
+        if not compact:
+            _merged(ws, 3, 1, 15, filter_description or '依目前查詢條件匯出')
+            ws.row_dimensions[3].height = 32
+            _merged(ws, 4, 1, 15, '點「開啟明細」查看前後照片與完整歷程；「最近結案」可能是重新開啟前的處理紀錄。')
+            ws.row_dimensions[4].height = 25
         widths = (12, 14, 10, 19, 28, 18, 23, 13, 42, 18, 23, 42, 12, 12, 16)
         for col, (header, width) in enumerate(zip(OVERVIEW_HEADERS, widths), 1):
             ws.column_dimensions[get_column_letter(col)].width = width
-            _put(ws, 5, col, header, header=True)
-        ws.row_dimensions[5].height = 34
+            _put(ws, header_row, col, header, header=True)
+        ws.row_dimensions[header_row].height = 34
         detail = workbook.create_sheet('照片與處理歷程')
         _base_sheet(detail)
         for col in range(1, 14):
@@ -410,15 +412,15 @@ def build_issue_workbook(rows, *, generated_at=None, filter_description=''):
         detail.column_dimensions['G'].width = 3
         detail_row = 1
         for index, issue in enumerate(rows, 1):
+            row = header_row + index
             events = _ordered_events(issue)
             resolution = _latest_resolution(issue, events)
             detail_anchor = detail_row
-            detail_row = _detail(detail, issue, index, events, resolution, streams, detail_row)
+            detail_row = _detail(detail, issue, row, events, resolution, streams, detail_row)
             actor, resolved_at, note, _ = resolution
             values = (issue.inspection_id, issue.responsible_team, issue.floor, issue.point_code, issue.point_name,
                       issue.reporter, issue.reported_at, STATUS_LABELS[issue.status], issue.note, actor,
                       resolved_at, note, len(issue.photos), sum(len(e.photos) for e in issue.events), '開啟明細')
-            row = index + 5
             for col, value in enumerate(values, 1):
                 cell = _put(ws, row, col, value)
                 cell.border = LINE
@@ -434,15 +436,15 @@ def build_issue_workbook(rows, *, generated_at=None, filter_description=''):
                             for value, width in zip(values, widths) if isinstance(value, str)))
             ws.row_dimensions[row].height = min(120, max(42, lines * 16))
         if not rows:
-            _merged(ws, 6, 1, 15, '目前查詢條件沒有異常案件。')
-            ws.row_dimensions[6].height = 28
+            _merged(ws, header_row + 1, 1, 15, '目前查詢條件沒有異常案件。')
+            ws.row_dimensions[header_row + 1].height = 28
             _merged(detail, 1, 1, 13, '目前查詢條件沒有異常案件。')
             detail.row_dimensions[1].height = 28
         detail.print_area = f'A1:M{max(1, detail_row - 1)}'
-        ws.freeze_panes = 'E6'
-        ws.auto_filter.ref = f'A5:O{max(5, len(rows) + 5)}'
-        ws.print_title_rows = '1:5'
-        ws.print_area = f'A1:O{max(6, len(rows) + 5)}'
+        ws.freeze_panes = f'E{header_row + 1}'
+        ws.auto_filter.ref = f'A{header_row}:O{header_row + len(rows)}'
+        ws.print_title_rows = f'1:{header_row}'
+        ws.print_area = f'A1:O{header_row + max(1, len(rows))}'
         workbook.save(output)
         output.seek(0)
         return output

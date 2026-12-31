@@ -22,7 +22,6 @@ def build_weekly_report(reference):
                 raise RuntimeError("Issue snapshot changed, rebuild the weekly report")
         start, end = stats["start"], stats["end"]
         suffix = f"{start:%Y%m%d}-{end:%Y%m%d}.xlsx"
-        description = f"未結案　總務（不含工務）、職安　回報日期 {start:%Y/%m/%d} ～ {end:%Y/%m/%d}"
-        with build_issue_workbook(exports, generated_at=instant, filter_description=description) as evidence:
+        with build_issue_workbook(exports, generated_at=instant, compact=True) as evidence:
             return stats, ((f"漏打查詢_{suffix}", build_missed_workbook(missed)),
                            (f"異常追蹤_{suffix}", evidence.read()))

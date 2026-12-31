@@ -206,10 +206,14 @@ def test_failed_export_does_not_claim_or_send(application, settings, smtp, monke
     assert _states() == []
 
 
-def test_preview_is_one_time_only_and_independent_of_real_run(application, settings, smtp, monkeypatch):
+@pytest.mark.parametrize("suffix", ["", ":compact-rows"])
+def test_preview_is_one_time_only_and_independent_of_real_run(application, settings, smtp, monkeypatch, suffix):
+    preview = "2026-12-28" + suffix
     with db.session.begin():
         mail._record("preview:2026-12-28", "sent")
-    monkeypatch.setenv("PATROL_WEEKLY_PREVIEW_FOR", "2026-12-28")
+        if suffix:
+            mail._record("preview-xlsx:2026-12-28", "sent")
+    monkeypatch.setenv("PATROL_WEEKLY_PREVIEW_FOR", preview)
     monkeypatch.setattr(mail, "_now", lambda: MONDAY + timedelta(days=2))
     monkeypatch.setattr(mail, "sleep", Mock(side_effect=StopIteration))
     for _ in range(2):
@@ -223,12 +227,21 @@ def test_preview_is_one_time_only_and_independent_of_real_run(application, setti
     assert msg["Subject"] == "【測試】廠區巡檢週報｜2026/12/28 – 2027/01/01（含 Excel 附件）"
     _check_xlsx(msg)
     assert all(addr not in str(msg) for addr in TEST_TO)
-    assert not mail._deliver(MONDAY + timedelta(weeks=1), settings, preview_week="2026-12-28")
+    with db.session.begin():
+        assert mail._last_state("preview-xlsx:" + preview) == "sent"
+    assert not mail._deliver(MONDAY + timedelta(weeks=1), settings, preview_week=preview)
     smtp.send_message.assert_called_once()
     assert mail._deliver(MONDAY, settings)
     assert smtp.send_message.call_count == 2
     _check_regular_recipients(smtp.send_message.call_args)
     assert "測試" not in smtp.send_message.call_args.args[0]["Subject"]
+
+
+@pytest.mark.parametrize("suffix", [":", ":bad:tag", ":bad\n", ":a@b", ":" + "x" * 33])
+def test_invalid_preview_never_sends_even_on_monday(application, settings, smtp, suffix):
+    assert not mail._deliver(MONDAY, settings, preview_week="2026-12-28" + suffix)
+    smtp.send_message.assert_not_called()
+    assert _states() == []
 
 
 @pytest.mark.parametrize("failure", [

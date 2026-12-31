@@ -31,7 +31,22 @@ def _report():
         assert tuple(cell.value for cell in sheet[1]) == HEADERS
         assert sheet.max_row - 1 == stats[key]["missed"]
     assert issues.sheetnames == ["異常總表", "照片與處理歷程"]
-    assert tuple(c.value for c in issues.active[5]) == OVERVIEW_HEADERS
+    summary, detail = issues.worksheets
+    count = stats["general"]["open_issues"] + stats["safety"]["open_issues"]
+    assert summary["A1"].value == "巡檢異常追蹤"
+    assert summary["A2"].value == f"共 {count} 件　未結案 {count} 件"
+    assert tuple(c.value for c in summary[3]) == OVERVIEW_HEADERS
+    assert summary.max_row == 3 + max(1, count)
+    assert summary.freeze_panes == "E4"
+    assert summary.auto_filter.ref == f"A3:O{3 + count}"
+    assert summary.print_title_rows == "$1:$3"
+    assert summary.print_area == f"'異常總表'!$A$1:$O${summary.max_row}"
+    for row in range(4, 4 + count):
+        target = summary[f"O{row}"].hyperlink.location
+        assert target.startswith("'照片與處理歷程'!A")
+        anchor = detail[target.split("!")[1]]
+        assert anchor.value == f"異常案件 #{summary.cell(row, 1).value}"
+        assert detail[f"A{anchor.row + 1}"].hyperlink.location == f"'異常總表'!A{row}"
     return stats, missed, issues
 
 
@@ -39,7 +54,7 @@ def test_empty_report_still_attaches_both_workbooks(application):
     stats, missed, issues = _report()
     assert all(ws.max_row == 1 for ws in missed)
     assert stats["general"] == stats["safety"] == {"missed": 0, "open_issues": 0}
-    assert "沒有異常案件" in issues.active["A6"].value
+    assert "沒有異常案件" in issues.active["A4"].value
 
 
 def test_postgres_open_case_and_missed_totals_are_consistent(postgres_app):
@@ -51,8 +66,8 @@ def test_postgres_open_case_and_missed_totals_are_consistent(postgres_app):
         stats, missed, issues = _report()
         assert stats["safety"] == {"missed": 3, "open_issues": 1}
         assert missed["職安"].max_row == 4
-        assert issues.active["D6"].value == "1F-A01"
-        assert issues.active["H6"].value == "未結案"
+        assert issues.active["D4"].value == "1F-A01"
+        assert issues.active["H4"].value == "未結案"
 
 
 def test_each_missed_round_has_a_date_and_literal_point_identifiers(application):
@@ -99,7 +114,7 @@ def test_same_window_scope_and_reopened_case_evidence(application, seeded):
     assert stats["safety"] == {"missed": 2, "open_issues": 1}
     assert {cell.value for cell in missed["總務"]["C"][1:]} == {"A4M-W01"}
     summary, detail = issues.worksheets
-    assert sorted((r[1], r[3], r[7]) for r in summary.iter_rows(min_row=6, values_only=True)) == sorted([
+    assert sorted((r[1], r[3], r[7]) for r in summary.iter_rows(min_row=4, values_only=True)) == sorted([
         ("總務", "A4M-W01", "未結案"), ("職安", "1F-A01", "未結案")])
     assert len(detail._images) == 2
     assert {"☑ 地面清潔", "完成清理", "需再次改善"} <= {cell.value for row in detail for cell in row}

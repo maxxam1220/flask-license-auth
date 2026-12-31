@@ -87,6 +87,12 @@ def _record(week, state):
     db.session.add(AuditLog(action=ACTION, target=week, detail=state))
 
 
+def _valid_preview(value, week):
+    # A new label explicitly requests one more self-test for the same week.
+    date, separator, label = value.partition(":")
+    return date == week and (not separator or re.fullmatch(r"[A-Za-z0-9_-]{1,32}", label) is not None)
+
+
 def _deliver(now, settings, *, preview_week=None):
     """Return True if the worker must not attempt this week again.
 
@@ -97,10 +103,9 @@ def _deliver(now, settings, *, preview_week=None):
     week = previous_patrol_week(now)[0].isoformat()
     if preview_week is not None:
         # A stale test setting must never follow the calendar or reach managers.
-        if preview_week != week:
+        if not _valid_preview(preview_week, week):
             return False
-        # This release's self-test is independent of the earlier text-only preview.
-        week = f"preview-xlsx:{week}"
+        week = f"preview-xlsx:{preview_week}"
         recipients = to_addresses = (settings.sender,)
     elif _schedule(now)[0]:
         to_addresses = settings.recipients
@@ -157,7 +162,7 @@ def _run(app, settings):
     # A date-scoped preview is explicit, once only and always addressed to self.
     preview_week = os.environ.get("PATROL_WEEKLY_PREVIEW_FOR", "")
     now = _now()
-    if preview_week == previous_patrol_week(now)[0].isoformat():
+    if _valid_preview(preview_week, previous_patrol_week(now)[0].isoformat()):
         try:
             with app.app_context():
                 _deliver(now, settings, preview_week=preview_week)
