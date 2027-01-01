@@ -70,6 +70,20 @@
 .signin-page .flash-stack { margin: 0 0 1rem; padding: 0; background: transparent; }
 .signin-page .flash { width: 100%; align-items: flex-start; font-size: max(16px, 1rem); overflow-wrap: anywhere; }
 .signin-page .flash .icon { flex: none; }
+.scale-login-languages {
+  display: flex; flex-wrap: wrap; gap: .4rem; margin: 0 0 1.2rem;
+  border-bottom: 1px solid #d8e4dc;
+}
+.scale-login-languages a {
+  display: grid; place-items: center; flex: 1 0 auto; padding: .45rem .15rem;
+  min-height: 44px; font-size: .94rem; border-bottom: 3px solid transparent;
+  color: #52676a; font-weight: 600; text-decoration: none;
+}
+.scale-login-languages a[aria-current], .scale-login-languages a:hover {
+  color: #145c47; border-color: currentColor;
+}
+.scale-login-languages + h1 { text-wrap: balance; overflow-wrap: anywhere; }
+.scale-login .signin-intro-title { overflow-wrap: anywhere; }
 @media (min-width: 851px) and (max-height: 700px) {
   .signin-brand-panel, .signin-page .login-panel { padding-block: 1.5rem; }
   .signin-intro { padding-block: 1rem; }
@@ -86,6 +100,8 @@
   .signin-intro, .signin-map { display: none; }
   .signin-page .login-panel { justify-content: flex-start; padding: clamp(1.35rem, 6vw, 2.5rem) 1.2rem 1.4rem; }
   .signin-page .login-card h1 { font-size: clamp(1.95rem, 6.2vw, 2.5rem); }
+  .scale-login .signin-brand-panel .brand { font-size: clamp(1.06rem, 5vw, 1.35rem); }
+  .signin-page .scale-login .login-card h1 { font-size: clamp(1.55rem, 6.7vw, 1.95rem); }
   .signin-instruction { margin: .6rem 0 1.35rem; font-size: 1rem; }
   .signin-page .form-stack { gap: .95rem; }
   .signin-page .login-help { margin-top: 1.2rem; }

@@ -8,6 +8,7 @@ previous team. Team predicates supplement, never replace, category checks.
 
 from sqlalchemy import false, or_, select
 
+from account_roles import is_workspace_admin
 from models import Inspection, PatrolExecution, Point
 from patrol_calendar import FIXED_FREQUENCIES
 
@@ -17,7 +18,7 @@ EXECUTOR_VISIT_FREQUENCIES = ("irregular", "three_day", "daily", *sorted(FIXED_F
 
 def patrol_scope(user):
     """None = administrator (all); empty = unassigned (none); else one category."""
-    if user and user.role == "admin":
+    if is_workspace_admin(user):
         return None
     category = getattr(user, "patrol_category", None)
     if user and user.role == "executor":
@@ -88,7 +89,7 @@ def apply_point_scope(query, user, model=Point, inspection_team=""):
     if model not in (Point, Inspection, PatrolExecution):
         raise ValueError("Unsupported point scope model")
     scope = inspection_team_scope(user)
-    may_filter = bool(user and (user.role == "admin" or (
+    may_filter = bool(user and (is_workspace_admin(user) or (
         user.role == "inspector" and patrol_scope(user) == "general"
         and getattr(user, "general_manager_title", False)
         and not getattr(user, "engineering_inspector_title", False))))
@@ -114,7 +115,7 @@ def can_view_general_team(user):
 
 
 def can_view_execution_records(user):
-    return bool(user and (user.role in ("admin", "executor") or can_view_general_team(user)))
+    return bool(user and (is_workspace_admin(user) or user.role == "executor" or can_view_general_team(user)))
 
 
 def can_read_inspection(user, record):
@@ -122,7 +123,7 @@ def can_read_inspection(user, record):
         return False
     if record.category == "general" and not can_access_point_team(user, record.point):
         return False
-    if user.role == "admin" or can_view_general_team(user):
+    if is_workspace_admin(user) or can_view_general_team(user):
         return True
     if record.user_id != user.id:
         return False

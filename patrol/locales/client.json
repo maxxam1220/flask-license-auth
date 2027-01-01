@@ -55,6 +55,10 @@
     "id": "Petugas inspeksi teknik",
     "vi": "Nhân viên kiểm tra kỹ thuật"
   },
+  "管理員": {
+    "id": "Manajer operasional",
+    "vi": "Quản lý vận hành"
+  },
   "系統管理員": {
     "id": "Administrator sistem",
     "vi": "Quản trị viên hệ thống"
@@ -323,9 +327,9 @@
     "id": "Tidak dapat mencatat secara offline",
     "vi": "Không thể ghi nhận ngoại tuyến"
   },
-  "由總務執行人員先簽到，再由{inspector}或總務管理員巡檢。系統管理員可在此查看點位。": {
-    "id": "Petugas pelaksana bagian umum melakukan check-in terlebih dahulu. Setelah itu, pemeriksaan dilakukan oleh {inspector} atau pengelola bagian umum. Administrator sistem dapat melihat titik ini.",
-    "vi": "Nhân viên thực hiện của bộ phận tổng vụ điểm danh trước. Sau đó, {inspector} hoặc quản lý tổng vụ thực hiện kiểm tra. Quản trị viên hệ thống có thể xem điểm này."
+  "由總務執行人員先簽到，再由{inspector}或總務管理員巡檢。你可以在此查看點位。": {
+    "id": "Petugas pelaksana bagian umum melakukan check-in terlebih dahulu. Setelah itu, pemeriksaan dilakukan oleh {inspector} atau pengelola bagian umum. Anda dapat melihat titik ini di sini.",
+    "vi": "Nhân viên thực hiện của bộ phận tổng vụ điểm danh trước. Sau đó, {inspector} hoặc quản lý tổng vụ thực hiện kiểm tra. Bạn có thể xem điểm này tại đây."
   },
   "執行人員已簽到，可以巡檢": {
     "id": "Petugas pelaksana sudah check-in. Pemeriksaan dapat dimulai.",

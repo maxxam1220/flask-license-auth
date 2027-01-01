@@ -13,7 +13,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm.exc import StaleDataError
 
-from account_roles import can_access_scales, can_view_scale_status
+from account_roles import can_access_scales, can_view_scale_status, is_workspace_admin
 from i18n import get_locale, t
 from models import AuditLog, DeviceBinding, TAIPEI, db
 from scale_models import Scale, ScaleEvent, scale_name
@@ -246,7 +246,7 @@ def status():
 @bp.post("/edit")
 def edit():
     user = _locked_user()
-    if user.role != "admin":
+    if not is_workspace_admin(user):
         abort(403)
     if any(len(request.form.getlist(key)) != 1 for key in ("scale_id", "version", "code", "name")):
         abort(400)
@@ -285,7 +285,7 @@ def edit():
 
 @bp.get("/labels")
 def labels():
-    if g.user.role != "admin":
+    if not is_workspace_admin(g.user):
         abort(403)
     items = list(db.session.scalars(select(Scale).order_by(Scale.id)))
     tokens = {item.id: item.qr_token for item in items}

@@ -394,7 +394,7 @@
       return transaction(STORES, 'readonly', (tx, done) => readAll(tx, data => {
         const { manifest } = current(data), point = manifest?.points.find(item => item.token === token);
         if (!point) {
-          const label = includeManagementOnly && manifest?.identity.role === 'admin' && fresh(manifest) &&
+          const label = includeManagementOnly && ['admin', 'manager'].includes(manifest?.identity.role) && fresh(manifest) &&
             Array.isArray(manifest.management_only_points) && manifest.management_only_points.find(item => item?.token === token);
           return done(label ? { ...label, owner: manifest.owner, managementOnly: true } : null);
         }
@@ -1004,7 +1004,7 @@
       const eligible = roundAvailable && handoff !== 'same_account';
       const saving = form?.dataset.submitting === 'true';
       let reason = '';
-      if (point?.managementOnly) reason = '由總務執行人員先簽到，再由{inspector}或總務管理員巡檢。系統管理員可在此查看點位。';
+      if (point?.managementOnly) reason = '由總務執行人員先簽到，再由{inspector}或總務管理員巡檢。你可以在此查看點位。';
       else if (latestState?.supported === false) reason = latestState.supportMessage;
       else if (latestState?.locked) reason = '請連線登入並準備今日離線資料。';
       else if (latestState?.needsChecklistUpdate) reason = CHECKLIST_UPDATE_MESSAGE;

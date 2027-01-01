@@ -1,7 +1,7 @@
 {% from '_ui.html' import icon %}
 {% set executing = current_user.role == 'executor' %}
-{% set scope = selected_category if is_patrol_admin else viewer_category %}
-{% set category_filter = (selected_category or none) if is_patrol_admin else none %}
+{% set scope = selected_category if is_workspace_admin else viewer_category %}
+{% set category_filter = (selected_category or none) if is_workspace_admin else none %}
 {% set heading = '待簽到點位' if executing else '待巡點位' %}
 <section id="today-ready" class="panel ready-panel" tabindex="-1" aria-labelledby="today-ready-title" data-ready-panel
          data-ready-viewer="{{ current_user.id }}:{{ current_user.auth_version }}:{{ current_user.role }}:{{ viewer_category or '' }}:{{ viewer_team_label }}:{{ selected_inspection_team }}"

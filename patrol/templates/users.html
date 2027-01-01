@@ -16,7 +16,12 @@
   <option value="1"{% if simple %} selected{% endif %}>簡易簽到（執行人員）</option>
 {%- endmacro %}
 {% block content %}
-<div class="page-heading"><div><h1>人員管理</h1><p id="role-guide">{{ t("包裝產線可掃碼借還磅秤，包裝行政另可查看所有磅秤狀態。") }}品管稽核員只使用病媒巡檢，系統管理員也可查看及填寫。製造報工員使用製造報工系統。總務與工務巡檢員各看所屬點位，總務管理員可查看兩邊。只有系統管理員可管理人員、點位及審核裝置。</p></div><span class="heading-icon">{{ icon('users') }}</span></div>
+<div class="page-heading"><div><h1>人員管理</h1>
+  <p id="role-guide"><strong>{{ t('管理員') }}</strong>{{ t('可管理全廠巡檢、病媒及磅秤。') }}
+    {{ t('只有系統管理員能使用「管理設定」，包括巡檢點管理、綁定審核、人員管理及登入紀錄。') }}</p>
+  <p>{{ t('包裝產線可掃碼借還磅秤，包裝行政及包裝主管另可查看所有磅秤狀態。') }}
+    {{ t('品管稽核員只使用病媒巡檢。製造報工員使用製造報工系統。總務與工務巡檢員各看所屬點位，總務管理員可查看兩邊。') }}</p>
+</div><span class="heading-icon">{{ icon('users') }}</span></div>
 {% if not verify_before_write %}
 <details class="panel disclosure create-disclosure"><summary><span>{{ icon('plus') }}新增人員</span>{{ icon('down') }}</summary>
   <form action="{{ url_for('create_user') }}" method="post" class="edit-form">{{ csrf() }}<div class="form-grid">

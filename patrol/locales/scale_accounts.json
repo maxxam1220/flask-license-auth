@@ -1,4 +1,16 @@
 {
+  "登入磅秤管理": {
+    "vi": "Đăng nhập quản lý cân",
+    "id": "Masuk ke pengelolaan timbangan"
+  },
+  "登入頁語言": {
+    "vi": "Ngôn ngữ trang đăng nhập",
+    "id": "Bahasa halaman masuk"
+  },
+  "登入後請申請手機瀏覽器綁定。系統管理員核准後，用上方 SCAN 掃描磅秤標籤即可借還。": {
+    "vi": "Sau khi đăng nhập, hãy đăng ký liên kết trình duyệt trên điện thoại. Khi quản trị viên phê duyệt, nhấn SCAN ở trên để quét nhãn cân khi mượn hoặc trả.",
+    "id": "Setelah masuk, daftarkan peramban ponsel Anda. Setelah disetujui administrator, ketuk SCAN di atas untuk memindai label timbangan saat meminjam atau mengembalikannya."
+  },
   "包裝產線可掃碼借還磅秤，包裝行政另可查看所有磅秤狀態。": {
     "vi": "Nhân viên dây chuyền đóng gói có thể quét mã để mượn và trả cân. Nhân viên hành chính đóng gói còn có thể xem trạng thái của tất cả các cân.",
     "id": "Staf lini pengemasan dapat memindai kode untuk meminjam dan mengembalikan timbangan. Staf administrasi pengemasan juga dapat melihat status semua timbangan."

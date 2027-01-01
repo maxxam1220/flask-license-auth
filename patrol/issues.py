@@ -4,6 +4,7 @@ import re
 from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import object_session
 
+from account_roles import is_workspace_admin
 from models import Inspection, InspectionIssue, IssueEvent, IssueEventPhoto, Point, db
 from patrol_access import apply_point_scope, can_access_category, can_access_point_team, patrol_scope
 
@@ -83,12 +84,14 @@ def can_resolve_issue(actor, record, *, point=None):
     if actor and actor.role == "executor" and record is not None:
         return executor_can_read_issue(actor, record, point=point)
     if (actor is None or record is None or not actor.active or actor.must_change_password
-            or actor.role not in ("admin", "inspector") or not can_access_category(actor, record.category)):
+            or not can_access_category(actor, record.category)):
         return False
     if record.category == "general" and not can_access_point_team(actor, point if point is not None else record.point):
         return False
-    if actor.role == "admin":
+    if is_workspace_admin(actor):
         return True
+    if actor.role != "inspector":
+        return False
     manager = (patrol_scope(actor) == "general" and bool(getattr(actor, "general_manager_title", False))
                and not bool(getattr(actor, "engineering_inspector_title", False)))
     return bool(actor.id == record.user_id or (manager and record.category == "general"))
@@ -107,8 +110,9 @@ def transition_issue_event(inspection_id, target_status, actor, expected_event_i
     """
     if target_status not in ("open", "resolved"):
         raise ValueError("Unsupported issue state")
-    if (not actor.active or actor.must_change_password or actor.role not in ("admin", "inspector", "executor")
-            or (actor.role != "admin" and (target_status != "resolved" or not patrol_scope(actor)))
+    if (not actor.active or actor.must_change_password
+            or (not is_workspace_admin(actor) and (target_status != "resolved"
+                or actor.role not in ("inspector", "executor") or not patrol_scope(actor)))
             or (actor.role == "executor" and not can_view_executor_issues(actor))):
         raise IssueActionError("你沒有處理此異常案件的權限。", 403)
     owner = db.session.execute(select(Inspection.point_id, Inspection.user_id, Inspection.category).where(Inspection.id == inspection_id)).one_or_none()

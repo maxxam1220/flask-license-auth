@@ -10,6 +10,7 @@ import re
 from flask import abort, flash, g, redirect, render_template, request, session, url_for
 from sqlalchemy import select
 
+from account_roles import is_workspace_admin
 from models import AuditLog, RevokedSession, TAIPEI, User, db, utcnow
 
 
@@ -43,7 +44,7 @@ class SafetyLeaveExclusion(db.Model):
 
 
 def can_manage_safety_leave(user):
-    return bool(user and user.active and (user.role == "admin" or
+    return bool(user and user.active and (is_workspace_admin(user) or
                 (user.role == "inspector" and user.patrol_category == "safety")))
 
 
@@ -169,7 +170,7 @@ def register_routes(app, *, now_utc=None):
                                   .execution_options(populate_existing=True))
         if entry is None:
             abort(404, description="找不到這筆請休排除。")
-        if actor.role != "admin" and entry.created_by != actor.id:
+        if not is_workspace_admin(actor) and entry.created_by != actor.id:
             abort(403, description="僅可取消自己新增的請休排除。")
         if entry.cancelled_at is not None:
             abort(409, description="此筆請休排除已取消，請重新整理清單。")

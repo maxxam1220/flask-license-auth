@@ -26,7 +26,7 @@
             <strong>{{ scale.heading }}</strong>
             {% if not scale.numbered %}<span>{{ scale.display_name }}</span>{% endif %}
           </div>
-          {% if is_patrol_admin %}
+          {% if is_workspace_admin %}
             <button type="button" class="scales-edit" aria-haspopup="dialog" aria-controls="scale-editor"
                     data-edit-scale="{{ scale.id }}" data-version="{{ scale.version }}"
                     data-code="{{ scale.code }}" data-name="{{ scale.name }}" title="{{ t('編輯磅秤') }}">

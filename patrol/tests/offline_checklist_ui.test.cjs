@@ -75,9 +75,9 @@ async function setup(t, { shell = false, stage = 'execute', token = 'test-point'
   return { win, uploads, requests, manifest, form: win.document.querySelector('form'), core: win.PatrolOffline, changeLocale(value) { locale = value; win.document.dispatchEvent(new win.CustomEvent('patrol:locale-changed')); } };
 }
 
-test('offline admin sees a two-stage label without a check-in form or grant; an unknown QR has a separate explanation', async t => {
+for (const role of ['admin', 'manager']) test(`offline ${role} sees a two-stage label without a check-in form or grant; an unknown QR has a separate explanation`, async t => {
   const configure = manifest => {
-    manifest.identity.role = 'admin';
+    manifest.identity.role = role;
     manifest.management_only_points = [{ token: 'stairs', code: 'B2-G002', name: '甲梯', floor: 'B2', inspection_team: 'general' }];
   };
   const storage = new IDBFactory();
@@ -85,7 +85,7 @@ test('offline admin sees a two-stage label without a check-in form or grant; an 
   const stairs = await setup(t, { shell: true, configure, storage, offline: true, token: 'stairs' });
   assert.equal(stairs.win.document.querySelector('[data-offline-point-name]').textContent, '甲梯');
   assert.equal(stairs.win.document.querySelector('[data-offline-point-code]').textContent, 'B2-G002');
-  assert.match(stairs.win.document.querySelector('[data-offline-point-meta]').textContent, /執行人員.*巡檢員.*系統管理員/);
+  assert.match(stairs.win.document.querySelector('[data-offline-point-meta]').textContent, /執行人員.*巡檢員.*你可以在此查看點位/);
   assert.equal(stairs.win.document.querySelector('[data-offline-execution]').hidden, true);
   assert.equal(stairs.form.hidden, true);
   stairs.form.dispatchEvent(new stairs.win.Event('submit', { bubbles: true, cancelable: true }));

@@ -7,7 +7,7 @@ from account_roles import account_role_choice, can_access_scales, can_view_scale
 from i18n import translate
 from models import DeviceBinding, User, db
 from scale_models import Scale, seed_scales
-from test_app import PASSWORD, application, login, seeded
+from test_app import PASSWORD, actors_only, application, login, seeded
 from test_frontend_navigation import Anchors, mobile_links
 from test_general_manager_role import assign
 from test_quality_auditor import Links
@@ -20,6 +20,55 @@ def management(application, seeded):
     admin = application.test_client()
     login(admin, "manager")
     return admin
+
+
+@pytest.mark.parametrize("role,home", [
+    ("packaging_line", "/scales/"),
+    ("packaging_admin", "/scales/status"),
+    ("packaging_supervisor", "/scales/status"),
+    ("manager", "/scales/status"),
+    ("admin", "/scales/status"),
+    ("inspector", "/dashboard"),
+])
+def test_shared_scale_login_qr_respects_role_and_language(application, actors_only, role, home):
+    user = actors_only["inspector"]
+    user.role, user.ui_language = role, "vi"
+    if role != "inspector":
+        user.patrol_category = None
+    db.session.commit()
+    client = application.test_client()
+    entry = "/login?next=/scales/status"
+    for lang in ("zh-Hant", "vi", "id"):
+        page = client.get(entry + "&lang=" + lang)
+        assert page.status_code == 200 and f'<html lang="{lang}">' in page.text
+        assert translate("登入磅秤管理", lang) in page.text
+        assert 'name="next" value="/scales/status"' in page.text
+        assert "data-qr-start" not in page.text
+    assert '<html lang="zh-Hant">' in client.get(entry).text
+    assert "登入巡檢系統" in client.get("/login?lang=id").text
+    assert "登入製造報工系統" in client.get("/production/login?next=/scales/status").text
+    result = client.post("/login?lang=id", data={"username": user.username, "password": PASSWORD,
+                                                "next": "/scales/status"})
+    assert result.location == home
+    assert '<html lang="vi">' in client.get(home).text
+    if role == "inspector":
+        assert client.get("/scales/").status_code == 403
+    else:
+        assert client.get(entry).location == home
+        assert translate("請先完成裝置綁定", "vi") in client.get("/scales/").text
+        assert db.session.query(DeviceBinding).count() == 0
+
+
+def test_scale_login_keeps_context_on_form_errors(application):
+    client = application.test_client()
+    data = {"username": "unknown", "password": "invalid", "next": "/scales/status"}
+    for csrf, status in ((True, 400), (False, 200)):
+        application.config["CSRF_ENABLED"] = csrf
+        page = client.post("/login?lang=id", data=data)
+        assert page.status_code == status
+        assert translate("登入磅秤管理", "id") in page.text
+        assert 'name="next" value="/scales/status"' in page.text
+    assert "登入巡檢系統" in client.get("/login?next=//unrelated.example/scales/status").text
 
 
 @pytest.mark.parametrize("role,label,language,may_view", [

@@ -11,9 +11,9 @@
     <h1>{{ t(title) }}</h1>
     {% if can_view_scale_status %}
       <div class="scales-tools">
-        {% if is_patrol_admin %}<a class="button button-secondary" href="{{ url_for('scales.home') }}">{{ icon('scale') }}{{ t('借用與歸還') }}</a>{% endif %}
+        {% if is_workspace_admin %}<a class="button button-secondary" href="{{ url_for('scales.home') }}">{{ icon('scale') }}{{ t('借用與歸還') }}</a>{% endif %}
         {% if sheet_url %}<a class="button button-secondary" href="{{ sheet_url }}" target="_blank" rel="noopener noreferrer">{{ icon('grid') }}{{ t('雲端資料') }}</a>{% endif %}
-        {% if is_patrol_admin %}<a class="button button-secondary" href="{{ url_for('scales.labels') }}">{{ icon('print') }}{{ t('列印 QR 標籤') }}</a>{% endif %}
+        {% if is_workspace_admin %}<a class="button button-secondary" href="{{ url_for('scales.labels') }}">{{ icon('print') }}{{ t('列印 QR 標籤') }}</a>{% endif %}
       </div>
     {% endif %}
   </header>
@@ -23,7 +23,7 @@
   </div>
   <p class="scales-warning" role="status" data-scale-stale hidden>{{ t('暫時無法更新，目前顯示上次查詢結果。') }}</p>
   {% include 'scales/_board.html' %}
-  {% if is_patrol_admin %}
+  {% if is_workspace_admin %}
     <dialog class="confirm-dialog scales-editor" id="scale-editor" aria-labelledby="scale-editor-title">
       <form action="{{ url_for('scales.edit') }}" method="post" autocomplete="off">
         {{ csrf() }}

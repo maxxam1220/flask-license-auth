@@ -21,11 +21,17 @@ ACCOUNT_CHOICES = {
     "packaging_line": AccountChoice("包裝產線", "packaging_line", None),
     "packaging_admin": AccountChoice("包裝行政", "packaging_admin", None),
     "packaging_supervisor": AccountChoice("包裝主管", "packaging_supervisor", None),
+    "manager": AccountChoice("管理員", "manager", None),
     "admin": AccountChoice("系統管理員", "admin", None),
 }
 ACCOUNT_ROLE_LABELS = {key: choice.label for key, choice in ACCOUNT_CHOICES.items()}
 _CHOICE_KEYS = {(c.role, c.category, c.manager_title, c.engineering_title): key for key, c in ACCOUNT_CHOICES.items()}
 _PACKAGING_STATUS_ROLES = ("packaging_admin", "packaging_supervisor")
+
+
+def is_workspace_admin(user):
+    """Full patrol operations only. System settings still require the admin role."""
+    return bool(user and user.role in ("admin", "manager"))
 
 
 def is_production_worker(user):
@@ -41,18 +47,18 @@ def is_packaging_user(user):
 
 
 def can_access_scales(user):
-    return bool(user and (user.role == "admin" or is_packaging_user(user)))
+    return is_workspace_admin(user) or is_packaging_user(user)
 
 
 def can_view_scale_status(user):
-    return bool(user and (user.role == "admin" or user.role in _PACKAGING_STATUS_ROLES))
+    return bool(user and (is_workspace_admin(user) or user.role in _PACKAGING_STATUS_ROLES))
 
 
 def account_role_choice(account):
     if account is None:
         return None
-    if account.role == "admin":
-        return "admin"
+    if is_workspace_admin(account):
+        return account.role
     titled = account.role == "inspector" and account.patrol_category == "general" and bool(account.general_manager_title)
     engineering = account.role == "inspector" and account.patrol_category == "general" and bool(account.engineering_inspector_title)
     return _CHOICE_KEYS.get((account.role, account.patrol_category, titled, engineering))

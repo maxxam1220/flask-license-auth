@@ -15,7 +15,7 @@ from itsdangerous import BadData, URLSafeSerializer
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from account_roles import role_label
+from account_roles import is_workspace_admin, role_label
 from checklist_catalog import (checklist_for_point, retired_checklist_for_point,
                                validate_checklist, validate_checklist_definition)
 from checklist_records import encode_checklist
@@ -263,7 +263,7 @@ def register_offline(app, *, now, local_dt, naive_utc, period_for, timezone_loca
                 Point.deleted_at.is_(None), Point.schedule_start <= day).order_by(Point.floor, Point.code)):
             stage = stage_for(user, point)
             if not stage:
-                if user.role == "admin" and point.workflow_mode == "two_stage":
+                if is_workspace_admin(user) and point.workflow_mode == "two_stage":
                     management_only.append(dict(**point_label(point), inspection_team=point.inspection_team))
                 continue
             key = period_for(point, instant)[0]

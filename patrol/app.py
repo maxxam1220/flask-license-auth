@@ -30,7 +30,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 
 from account_roles import (ACCOUNT_CHOICES, ACCOUNT_ROLE_LABELS, account_role_choice,
                            can_access_scales, can_view_scale_status, is_packaging_user,
-                           is_production_worker, is_quality_auditor, role_label)
+                           is_production_worker, is_quality_auditor, is_workspace_admin, role_label)
 from auth_limits import ScanWindow, login_limits, password_limits, record_failure, retry_after
 from checklist_catalog import checklist_for_point, checklist_revision, validate_checklist
 from checklist_records import checklist_snapshot, encode_checklist, checklist_text
@@ -240,12 +240,12 @@ def normalise_return_to(value, user):
                 if not re.fullmatch(r"[0-9]{1,10}", item) or not 1 <= int(item) <= 2147483647:
                     return None
                 item = str(int(item))
-            if key == "user_id" and (not user or (user.role != "admin" and not can_view_general_team(user))):
+            if key == "user_id" and not (is_workspace_admin(user) or can_view_general_team(user)):
                 continue
-            if key == "inspection_team" and not (user and (user.role == "admin" or
+            if key == "inspection_team" and not (user and (is_workspace_admin(user) or
                     (can_view_general_team(user) and user.general_manager_title and not user.engineering_inspector_title))):
                 continue
-            if key == "category" and user and user.role != "admin":
+            if key == "category" and user and not is_workspace_admin(user):
                 item = patrol_scope(user)
                 if not item:
                     continue
@@ -358,6 +358,7 @@ def create_app(config=None):
     def production_account_view(user=None):
         account = user or g.get("user")
         return (not is_quality_auditor(account) and not is_packaging_user(account)
+                and not (account and account.role == "manager")
                 and (in_production_site() or is_production_worker(account)))
 
     def account_endpoint(action, user=None):
@@ -408,6 +409,7 @@ def create_app(config=None):
     def common_context():
         user = g.get("user")
         return {"current_user": user, "production_site": production_account_view(user), "role_label": role_label, "is_patrol_admin": bool(user and user.role == "admin"),
+                "is_workspace_admin": is_workspace_admin(user),
                 "t": t, "ui_locale": get_locale(), "ui_languages": UI_LANGUAGES,
                 "checklist_snapshot": checklist_snapshot,
                 "simple_executor_ui": uses_simple_executor_ui(user), "home_url": home_url(user),
@@ -434,13 +436,13 @@ def create_app(config=None):
                 "can_resolve_issue": lambda record: can_resolve_issue(user, record)}
 
     def can_filter_inspection_team(user):
-        return bool(user and (user.role == "admin" or (can_view_general_team(user)
+        return bool(user and (is_workspace_admin(user) or (can_view_general_team(user)
                     and user.general_manager_title and not user.engineering_inspector_title)))
 
     def selected_inspection_team():
         if not can_filter_inspection_team(g.get("user")):
             return ""
-        if request.args.get("category") in ("safety", "uncategorized") and g.user.role == "admin":
+        if request.args.get("category") in ("safety", "uncategorized") and is_workspace_admin(g.user):
             return ""
         value = request.args.get("inspection_team", "")
         # Validate at report entry rather than in the error page's context processor.
@@ -456,7 +458,7 @@ def create_app(config=None):
     def visible_open_issue_total():
         if not g.get("user"):
             return 0
-        owner = None if g.user.role == "admin" or can_view_general_team(g.user) or can_view_executor_issues(g.user) else g.user.id
+        owner = None if is_workspace_admin(g.user) or can_view_general_team(g.user) or can_view_executor_issues(g.user) else g.user.id
         return sum(open_issue_counts(user_id=owner, category=patrol_scope(g.user)).values())
 
     @app.url_defaults
@@ -476,7 +478,7 @@ def create_app(config=None):
         # Grant camera access only to rendered work pages that actually offer scanning.
         viewer = g.get("user")
         can_scan = template.name == "offline.html" or bool(viewer and not viewer.must_change_password
-                        and (viewer.role == "admin" or patrol_scope(viewer))
+                        and (is_workspace_admin(viewer) or patrol_scope(viewer))
                         and template.name in {
                             "dashboard.html", "ready.html", "checkin.html", "checkin_success.html", "records.html",
                             "record_detail.html", "issues.html", "missed.html", "devices.html",
@@ -500,6 +502,7 @@ def create_app(config=None):
     @app.before_request
     def load_user_and_protect():
         g.user = None
+        g.patrol_ui_locale = None
         g.patrol_voice_result = None
         if request.method in ("POST", "PUT", "PATCH", "DELETE"):
             # Bound these small forms before parsing. Photo uploads and offline
@@ -546,6 +549,10 @@ def create_app(config=None):
                     session["ui_language"] = language
             else:
                 session["ui_language"] = get_locale()
+        if g.user and g.user.role == "manager" and in_production_site():
+            if request.endpoint == "production_login" and request.method == "GET":
+                return redirect(home_url(g.user))
+            abort(403, description="此帳號無法使用製造報工。")
         # Only the reporting workspace and shared account/public endpoints are
         # available to manufacturing-only personnel, even via an old bookmark.
         if (is_production_worker(g.user) and request.endpoint is not None
@@ -597,7 +604,7 @@ def create_app(config=None):
                     or not hmac.compare_digest(expected, tokens[0])):
                 if request.endpoint in ("login", "production_login") and request.method == "POST" and not g.user:
                     flash("登入表單已過期，請重新輸入密碼後再登入。", "error")
-                    return render_template("login.html", next=safe_next(request.form.get("next") or request.args.get("next"))), 400
+                    return login_page(), 400
                 abort(400, description="表單已過期，請重新載入頁面後再試。")
         if g.user and g.user.must_change_password and request.endpoint not in ("change_password", "logout", "production_change_password", "production_logout", "static", "healthz", "offline_page", "offline_worker", "ui_preferences"):
             if (request.method == "GET" and request.endpoint not in (None, "login", "production_login")
@@ -823,6 +830,9 @@ def create_app(config=None):
             return fallback
         try:
             endpoint, _ = app.url_map.bind_to_environ(request.environ).match(urlsplit(value).path, method="GET")
+            if user and user.role == "manager" and (endpoint.startswith("production.") or
+                    endpoint in ("production_login", "production_change_password")):
+                return fallback
             if is_quality_auditor(user) and not (endpoint.startswith("pest.") or endpoint in ("devices", "change_password")):
                 return fallback
             if user and endpoint.startswith("pest.") and not can_access_pest(user):
@@ -978,9 +988,21 @@ def create_app(config=None):
             abort(429, retry_after=wait, description=t(
                 "嘗試次數過多，請在 {seconds} 秒後再試。", seconds=wait))
 
+    def login_page():
+        destination = safe_next(request.form.get("next") or request.args.get("next"))
+        scale_login = request.endpoint == "login" and destination in (url_for("scales.home"), url_for("scales.status"))
+        # This language choice is for the sign-in screen only. The account
+        # preference takes over immediately after successful authentication.
+        if scale_login and not g.user and request.args.get("lang") in UI_LANGUAGES:
+            g.patrol_ui_locale = request.args["lang"]
+        return render_template("login.html", next=destination, scale_login=scale_login)
+
     @app.route("/login", methods=["GET", "POST"])
     @app.route("/production/login", methods=["GET", "POST"], endpoint="production_login")
     def login():
+        if (request.endpoint == "login" and request.method == "GET" and is_workspace_admin(g.user)
+                and request.args.get("next") in (url_for("scales.home"), url_for("scales.status"))):
+            return redirect(safe_next(request.args["next"], g.user))
         if (g.user and request.method == "GET"
                 and (production_account_view() or is_quality_auditor(g.user) or is_packaging_user(g.user))):
             return redirect(safe_next(request.args.get("next"), g.user))
@@ -1031,7 +1053,7 @@ def create_app(config=None):
                     session["after_password"] = next_url
                     return redirect(url_for(account_endpoint("change_password", user)))
                 return redirect(next_url)
-        return render_template("login.html", next=safe_next(request.form.get("next") or request.args.get("next")))
+        return login_page()
 
     def revoke_current_login():
         if g.user:
@@ -1107,7 +1129,7 @@ def create_app(config=None):
         local_now = local_dt(now_utc())
         points = []
         simple_executor = uses_simple_executor_ui(g.user)
-        if category or g.user.role == "admin":
+        if category or is_workspace_admin(g.user):
             query = select(Point).where(Point.active.is_(True), Point.deleted_at.is_(None),
                                         Point.schedule_start <= local_now.date())
             if not simple_executor:
@@ -1306,7 +1328,7 @@ def create_app(config=None):
                     future_slot = (group_frequency == "daily2" and not daily2_anytime(period_day)
                                    and selected == today and slot == "pm" and local_dt(instant).hour < 12)
                     status = "done" if record else ("pending" if due and not future_slot else "not_due")
-                    visible = record if record and g.user.role == "admin" else None
+                    visible = record if record and is_workspace_admin(g.user) else None
                     if record and g.user.role == "inspector":
                         visible = own_records.get((point.id, group_frequency, group_day.isoformat(), slot, group_category, group_floor, group_mode),
                                                   record if team_view and record.category == scope else None)
@@ -1475,13 +1497,13 @@ def create_app(config=None):
         if point.workflow_mode != "two_stage":
             if g.user.role == "executor":
                 return "visit", executor_can_scan(point), ""
-            return "inspect", g.user.role in ("inspector", "admin"), ""
+            return "inspect", g.user.role == "inspector" or is_workspace_admin(g.user), ""
         if g.user.role == "executor":
             period = "本週期" if point.frequency in ("three_day", "weekly", "monthly") else "本次"
             return "execute", first is None, f"{period}已登記執行，不需重複簽到。" if first else ""
         if g.user.role != "inspector" or patrol_scope(g.user) != "general":
             inspector = t("工務巡檢員" if point.inspection_team == "engineering" else "總務巡檢員")
-            return "inspect", False, t("由總務執行人員先簽到，再由{inspector}或總務管理員巡檢。系統管理員可在此查看點位。", inspector=inspector)
+            return "inspect", False, t("由總務執行人員先簽到，再由{inspector}或總務管理員巡檢。你可以在此查看點位。", inspector=inspector)
         if not first:
             return "inspect", False, "尚未執行，請等總務執行人員先刷同一點位。"
         if first.user_id == g.user.id:
@@ -1699,7 +1721,7 @@ def create_app(config=None):
         uploads = request.files.getlist("photos")
         first = execution_in_slot(point, key, slot) if mode == "two_stage" else None
         stage, allowed, notice = checkin_stage(point, first)
-        if mode == "two_stage" and g.user.role == "admin":
+        if mode == "two_stage" and is_workspace_admin(g.user):
             abort(403, description=notice)
         submitted_stage = request.form.get("stage")
         if (mode == "two_stage" or "visit" in (stage, submitted_stage)) and submitted_stage != stage:
@@ -1805,7 +1827,7 @@ def create_app(config=None):
         if (not can_access_category(g.user, record.category) or
                 (record.category == "general" and not can_access_point_team(g.user, record.point))):
             abort(404)
-        if (g.user.role != "admin" and not can_view_general_team(g.user)
+        if (not is_workspace_admin(g.user) and not can_view_general_team(g.user)
                 and (g.user.role != "executor" or record.user_id != g.user.id)):
             abort(403)
         reviewed = execution_reviewed(record)
@@ -1865,7 +1887,7 @@ def create_app(config=None):
                                issue_action_note=request.form.get("note", "").replace("\r\n", "\n").replace("\r", "\n"),
                                issue_version=issue_version(record.issue),
                                can_manage_issue=can_resolve_issue(g.user, record),
-                               can_reopen_issue=g.user.role == "admin",
+                               can_reopen_issue=is_workspace_admin(g.user),
                                back_url=back_url, back_label="返回異常追蹤" if urlsplit(back_url).path == "/issues" else "返回巡檢紀錄",
                                point_open_issue_count=open_issue_counts([record.point_id], category=patrol_scope(g.user)).get(record.point_id, 0)), status
 
@@ -1912,8 +1934,10 @@ def create_app(config=None):
         return apply_issue_action(inspection_id, "resolved")
 
     @app.post("/admin/issues/<int:inspection_id>/reopen")
-    @admin_required
+    @login_required
     def reopen_issue(inspection_id):
+        if not is_workspace_admin(g.user):
+            abort(403)
         return apply_issue_action(inspection_id, "open")
 
     def issue_query():
@@ -2238,7 +2262,7 @@ def create_app(config=None):
             query = query.where(model.frequency.in_(("weekly", *FIXED_FREQUENCIES)))
         elif frequency:
             query = query.where(model.frequency == frequency)
-        if g.user.role != "admin" and not can_view_general_team(g.user):
+        if not is_workspace_admin(g.user) and not can_view_general_team(g.user):
             user_id = str(g.user.id)
         elif user_id:
             selected_id = parse_id(user_id)
@@ -2263,7 +2287,7 @@ def create_app(config=None):
         total = db.session.scalar(query.with_only_columns(db.func.count(model.id)).order_by(None))
         pages = max(1, (total + per_page - 1) // per_page)
         page_filters = {key: value for key, value in filters.items() if value}
-        if g.user.role != "admin":
+        if not is_workspace_admin(g.user):
             page_filters.pop("category", None)
             if not can_view_general_team(g.user):
                 page_filters.pop("user_id", None)
@@ -2278,7 +2302,7 @@ def create_app(config=None):
             rows = db.session.scalars(query.options(selectinload(Inspection.photos), selectinload(Inspection.issue),
                                                     selectinload(Inspection.execution))).all()
         users = []
-        if g.user.role == "admin":
+        if is_workspace_admin(g.user):
             users = db.session.scalars(select(User).order_by(User.display_name)).all()
         elif can_view_general_team(g.user):
             # Include former or inactive contributors without exposing a current
@@ -2291,7 +2315,7 @@ def create_app(config=None):
                          .where(ranked.c.position == 1).order_by(ranked.c.user_name, ranked.c.user_id))]
         # The same person may only have records in the other stage. Keep their
         # option selected so the next form submission cannot widen to the team.
-        if filters["user_id"] and (g.user.role == "admin" or can_view_general_team(g.user)):
+        if filters["user_id"] and (is_workspace_admin(g.user) or can_view_general_team(g.user)):
             selected_id = int(filters["user_id"])
             if all(person.id != selected_id for person in users):
                 name = None
@@ -2302,7 +2326,7 @@ def create_app(config=None):
                     ), other).order_by(other.created_at.desc(), other.id.desc()).limit(1))
                 users.append(SimpleNamespace(id=selected_id, display_name=name or f"人員 {selected_id}"))
         storage = {}
-        if g.user.role == "admin":
+        if is_workspace_admin(g.user):
             storage = {"photo_storage_used": photo_storage_used(),
                        "photo_storage_limit": app.config["PHOTO_STORAGE_LIMIT_BYTES"]}
         execution_states = {}

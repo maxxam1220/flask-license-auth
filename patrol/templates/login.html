@@ -1,22 +1,40 @@
 {% extends 'production/base.html' if production_site else 'base.html' %}
 {% from '_ui.html' import icon, csrf %}
-{% set title = '登入' %}
+{% set title = '登入磅秤管理' if scale_login else '登入' %}
 {% block head %}
-  <link rel="stylesheet" href="{{ url_for('static', filename='login-layout.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='login-layout.css', v='scale-entry') }}">
 {% endblock %}
 {% block body_class %}signin-page{% endblock %}
 {% block flash_area %}{% endblock %}
 {% block content %}
-  <div class="login-layout">
+  <div class="login-layout{{ ' scale-login' if scale_login }}">
     <div class="signin-brand-panel">
       <div class="signin-brand-inner">
-      <div class="brand"><span class="brand-mark">{{ icon('qr') }}</span><span>{{ t('製造報工' if production_site else '巡點') }}</span></div>
-      <span class="signin-mobile-name">{{ t('鮮沛股份有限公司' if production_site else '廠區巡檢管理') }}</span>
+      <div class="brand"><span class="brand-mark">{{ icon('scale' if scale_login else 'qr') }}</span><span>{{ t('磅秤管理' if scale_login else '製造報工' if production_site else '巡點') }}</span></div>
+      {% if not scale_login %}<span class="signin-mobile-name">{{ t('鮮沛股份有限公司' if production_site else '廠區巡檢管理') }}</span>{% endif %}
       <div class="signin-intro">
+        {% if scale_login %}
+        <p class="signin-caption"><span aria-hidden="true"></span>{{ t('福和生鮮農產股份有限公司') }}</p>
+        <p class="signin-intro-title">{{ t('借用與歸還') }}</p>
+        <p class="signin-intro-copy">{{ t('請用上方 SCAN 掃描磅秤，再確認借用或歸還。') }}</p>
+        {% else %}
         <p class="signin-caption"><span aria-hidden="true"></span>{{ t('鮮沛股份有限公司' if production_site else '巡檢工作台') }}</p>
         <p class="signin-intro-title">{{ t('製造報工' if production_site else '廠區巡檢') }}<br>{{ t('管理系統') }}</p>
         <p class="signin-intro-copy">{{ t('掃描品項 QR Code，登記上工與下工。' if production_site else '到點掃描 QR Code，登記現場狀況。') }}</p>
+        {% endif %}
       </div>
+      {% if scale_login %}
+      <svg class="signin-map" viewBox="0 0 400 170" fill="none" aria-hidden="true" focusable="false">
+        <g stroke="currentColor" stroke-width="2.5" stroke-linejoin="round">
+          <path d="M20 151h360M150 79l-6 27m112 0-6-27M104 79h192l14-16H90z"/>
+          <path d="M137 106h126l18 35H119zM119 141v10h162v-10M138 63V13h82v50m0-33h46v33M170 13v19h17V13"/>
+        </g>
+        <g stroke="#c4e997" stroke-width="2.5" stroke-linecap="round">
+          <rect x="152" y="115" width="65" height="17" rx="3"/><path d="M184 125h5m7 0h5m7 0h2"/>
+          <circle cx="233" cy="124" r="4"/><circle cx="247" cy="124" r="4"/>
+        </g>
+      </svg>
+      {% else %}
       <svg class="signin-map" viewBox="0 0 400 170" fill="none" aria-hidden="true" focusable="false">
         <g stroke="currentColor" stroke-width="1.4" stroke-linejoin="round">
           <path d="M12 24h130v40h38V12h106v44h96v97H252v-30h-95v30H12z"/>
@@ -27,14 +45,22 @@
         <g fill="#193d43" stroke="#c4e997" stroke-width="2.5"><circle cx="41" cy="93" r="6"/><circle cx="178" cy="62" r="6"/><circle cx="326" cy="120" r="9"/></g>
         <path d="m322.4 120 2.3 2.5 4.8-5.1" stroke="#d7f3b0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
       </svg>
+      {% endif %}
       </div>
     </div>
     <section class="login-panel" aria-labelledby="signin-heading">
       <div class="login-card">
-        <h1 id="signin-heading">{{ t('登入製造報工系統' if production_site else '登入巡檢系統') }}</h1>
+        {% if scale_login %}
+        <nav class="scale-login-languages" aria-label="{{ t('登入頁語言') }}">
+          {% for code, label in [('zh-Hant','繁體中文'), ('vi','Tiếng Việt'), ('id','Indonesia')] %}
+          <a lang="{{ code }}" hreflang="{{ code }}" href="{{ url_for('login', next=next, lang=code) }}"{% if ui_locale == code %} aria-current="page"{% endif %}>{{ label }}</a>
+          {% endfor %}
+        </nav>
+        {% endif %}
+        <h1 id="signin-heading">{{ t(title if scale_login else '登入製造報工系統' if production_site else '登入巡檢系統') }}</h1>
         <p class="signin-instruction">{{ t('請使用系統管理員提供的帳密。') }}</p>
         {% include '_flashes.html' %}
-        <form method="post" action="{{ url_for('production_login' if production_site else 'login') }}" class="form-stack">
+        <form method="post" action="{{ url_for('login', lang=ui_locale) if scale_login else url_for('production_login' if production_site else 'login') }}" class="form-stack">
           {{ csrf() }}
           <input type="hidden" name="next" value="{{ next|default('') }}">
           <label>{{ t('員工帳號') }}
@@ -45,7 +71,11 @@
           </label>
           <button class="button button-primary button-full" type="submit">{{ t('登入') }} {{ icon('arrow') }}</button>
         </form>
+        {% if scale_login %}
+        <div class="login-help">{{ icon('phone') }}<p><strong>{{ t('首次使用手機') }}</strong>{{ t('登入後請申請手機瀏覽器綁定。系統管理員核准後，用上方 SCAN 掃描磅秤標籤即可借還。') }}</p></div>
+        {% else %}
         <div class="login-help">{{ icon('phone') }}<p><strong>{{ t('員工帳號' if production_site else '首次使用手機') }}</strong>{{ t('可使用既有巡檢帳號或管理員建立的製造報工員帳號。' if production_site else '登入後申請瀏覽器綁定，核准即可打卡。') }}</p></div>
+        {% endif %}
         <p class="login-footnote">{{ t('帳密問題請聯繫系統管理員。') }}</p>
       </div>
     </section>

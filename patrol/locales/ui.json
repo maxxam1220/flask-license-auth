@@ -1,4 +1,8 @@
 {
+  "此帳號無法使用製造報工。": {
+    "vi": "Tài khoản này không có quyền sử dụng hệ thống báo cáo sản xuất.",
+    "id": "Akun ini tidak memiliki akses ke sistem pelaporan produksi."
+  },
   "巡點": {
     "id": "Check-in",
     "vi": "Điểm danh"
@@ -1034,6 +1038,22 @@
   "登入紀錄": {
     "id": "Riwayat login",
     "vi": "Lịch sử đăng nhập"
+  },
+  "可管理全廠巡檢、病媒及磅秤。": {
+    "id": " dapat mengelola inspeksi, pengendalian hama, dan timbangan di seluruh pabrik.",
+    "vi": " có thể quản lý việc tuần tra, kiểm tra sinh vật gây hại và cân trong toàn nhà máy."
+  },
+  "只有系統管理員能使用「管理設定」，包括巡檢點管理、綁定審核、人員管理及登入紀錄。": {
+    "id": "Hanya administrator sistem yang dapat membuka pengaturan untuk mengelola titik inspeksi, menyetujui perangkat, mengelola pengguna, dan melihat riwayat masuk.",
+    "vi": "Chỉ quản trị viên hệ thống mới được mở phần cài đặt để quản lý điểm tuần tra, duyệt liên kết thiết bị, quản lý người dùng và xem lịch sử đăng nhập."
+  },
+  "包裝產線可掃碼借還磅秤，包裝行政及包裝主管另可查看所有磅秤狀態。": {
+    "id": "Staf lini pengemasan dapat memindai kode untuk meminjam dan mengembalikan timbangan. Staf administrasi dan pengawas pengemasan juga dapat melihat status semua timbangan.",
+    "vi": "Nhân viên dây chuyền đóng gói có thể quét mã để mượn và trả cân. Nhân viên hành chính và giám sát đóng gói còn có thể xem trạng thái của tất cả các cân."
+  },
+  "品管稽核員只使用病媒巡檢。製造報工員使用製造報工系統。總務與工務巡檢員各看所屬點位，總務管理員可查看兩邊。": {
+    "id": "Auditor mutu hanya menggunakan fitur inspeksi hama. Petugas pelaporan produksi menggunakan sistem pelaporan produksi. Petugas inspeksi urusan umum dan teknik melihat titik bagiannya masing-masing. Admin urusan umum dapat melihat keduanya.",
+    "vi": "Nhân viên kiểm tra chất lượng chỉ sử dụng chức năng kiểm tra sinh vật gây hại. Nhân viên báo công dùng hệ thống báo công sản xuất. Nhân viên kiểm tra tổng vụ và kỹ thuật xem các điểm thuộc bộ phận mình. Quản lý tổng vụ có thể xem cả hai."
   },
   "管理設定": {
     "id": "Pengaturan admin",

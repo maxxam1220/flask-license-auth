@@ -23,7 +23,7 @@
         {% if entry.note %}<p class="leave-entry-note">{{ entry.note }}</p>{% endif %}
         <p class="leave-meta">{{ entry.creator.display_name }} · {{ entry.created_at|localtime }} 新增{% if entry.cancelled_at %}<br>{{ entry.canceller.display_name }} · {{ entry.cancelled_at|localtime }} 取消{% endif %}</p>
       </div>
-      {% if not show_cancelled and (current_user.role == 'admin' or entry.created_by == current_user.id) %}<form method="post" action="{{ url_for('cancel_safety_leave', leave_id=entry.id) }}" data-confirm="取消後，{{ entry.date_from.isoformat() }}{% if entry.date_to != entry.date_from %} 至 {{ entry.date_to.isoformat() }}{% endif %} 將恢復依巡檢排程計算。確定取消？" data-confirm-title="取消請休排除" data-confirm-label="確認取消" data-confirm-danger="true">{{ csrf() }}<button class="button button-secondary button-small">取消排除</button></form>{% endif %}
+      {% if not show_cancelled and (is_workspace_admin or entry.created_by == current_user.id) %}<form method="post" action="{{ url_for('cancel_safety_leave', leave_id=entry.id) }}" data-confirm="取消後，{{ entry.date_from.isoformat() }}{% if entry.date_to != entry.date_from %} 至 {{ entry.date_to.isoformat() }}{% endif %} 將恢復依巡檢排程計算。確定取消？" data-confirm-title="取消請休排除" data-confirm-label="確認取消" data-confirm-danger="true">{{ csrf() }}<button class="button button-secondary button-small">取消排除</button></form>{% endif %}
     </li>{% endfor %}
   </ul>{% if entries|length == 200 %}<p class="leave-help">目前顯示最近 200 筆紀錄。</p>{% endif %}
   {% else %}{{ empty('尚無已取消紀錄' if show_cancelled else '尚未登記請休排除', '有請休時，填寫上方日期即可；六日與國定假日由系統自動排除。', 'clock') }}{% endif %}

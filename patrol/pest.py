@@ -13,7 +13,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 
-from account_roles import account_role_choice
+from account_roles import account_role_choice, is_workspace_admin
 from images import PhotoValidationError, process_uploads
 from missed import period_bounds
 from models import TAIPEI, db
@@ -31,7 +31,7 @@ SCAN_REQUIRED = "請使用上方 SCAN 掃描現場設備的 QR 標籤，再填�
 
 
 def can_access_pest(user):
-    return account_role_choice(user) in ("admin", "quality_auditor")
+    return is_workspace_admin(user) or account_role_choice(user) == "quality_auditor"
 
 
 @bp.before_request
