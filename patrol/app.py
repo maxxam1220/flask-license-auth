@@ -3104,6 +3104,10 @@ def create_app(config=None):
             from catalog_general import preflight_general_catalog, import_general_catalog
             preflight_general_catalog(db.engine)
         upgrade_schema(db.engine)
+        launch = os.environ.pop("PACKAGING_LINE_IMPORT_ONCE", "")
+        if launch and launch != "disabled":
+            from line_staff_once import import_line_staff
+            click.echo("Packaging staff import: " + import_line_staff(db.engine, launch))
         if os.environ.get("IMPORT_SAFETY_POINTS") == "1":
             from catalog import import_safety_catalog
             import_safety_catalog(apply=True)
